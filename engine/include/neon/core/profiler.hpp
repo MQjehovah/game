@@ -46,8 +46,13 @@ public:
     // Current wall-clock milliseconds (uses the injected clock when set).
     double NowMs() const;
 
-    // Chronological ring (oldest first, up to kRingCapacity samples).
-    const std::vector<Sample>& Ring() const { return ring_; }
+    // Chronological snapshot (oldest first, up to kRingCapacity samples).
+    // Backed by an O(1) circular buffer; returned by value so callers can use
+    // it as a contiguous range without paying an erase-shift on every frame.
+    std::vector<Sample> Ring() const;
+    // Last `frames` samples in chronological order (at most the ring size).
+    // The editor profiler uses this instead of copying the whole 512-sample ring.
+    std::vector<Sample> Recent(size_t frames) const;
     size_t Capacity() const { return kRingCapacity; }
     uint64_t LastFrame() const;
     void Reset();
@@ -60,7 +65,12 @@ private:
     Profiler() { ring_.reserve(kRingCapacity); }
     void PushSample(const Sample& s);
 
+    // Circular storage: ring_.size() stays < kRingCapacity while warming up,
+    // then holds exactly kRingCapacity entries with head_ pointing at the
+    // oldest. PushSample never shifts the buffer.
     std::vector<Sample> ring_;
+    size_t head_ = 0;
+    size_t count_ = 0;
     Sample current_;
     bool inFrame_ = false;
     double frameStartMs_ = 0.0;

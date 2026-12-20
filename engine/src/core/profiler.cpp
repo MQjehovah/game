@@ -75,11 +75,16 @@ double Profiler::NowMs() const {
 }
 
 uint64_t Profiler::LastFrame() const {
-    return ring_.empty() ? 0 : ring_.back().frame;
+    if (count_ == 0) return 0;
+    const size_t cap = ring_.size();
+    const size_t idx = (head_ + count_ - 1) % cap;
+    return ring_[idx].frame;
 }
 
 void Profiler::Reset() {
     ring_.clear();
+    head_ = 0;
+    count_ = 0;
     current_ = Sample{};
     inFrame_ = false;
     frameStartMs_ = 0.0;
@@ -89,16 +94,38 @@ void Profiler::PushSample(const Sample& s) {
     if (ring_.size() < kRingCapacity) {
         ring_.push_back(s);
     } else {
-        ring_.erase(ring_.begin()); // O(capacity) per frame; 512 entries, negligible
-        ring_.push_back(s);
+        // O(1): overwrite the oldest sample and advance the head.
+        ring_[head_] = s;
+        head_ = (head_ + 1) % kRingCapacity;
     }
+    count_ = ring_.size();
+}
+
+std::vector<Profiler::Sample> Profiler::Ring() const {
+    std::vector<Sample> out;
+    out.reserve(count_);
+    const size_t cap = ring_.size();
+    for (size_t i = 0; i < count_; ++i) out.push_back(ring_[(head_ + i) % cap]);
+    return out;
+}
+
+std::vector<Profiler::Sample> Profiler::Recent(size_t frames) const {
+    const size_t n = frames == 0 || frames >= count_ ? count_ : frames;
+    const size_t start = count_ - n;
+    std::vector<Sample> out;
+    out.reserve(n);
+    const size_t cap = ring_.size();
+    for (size_t i = start; i < count_; ++i) out.push_back(ring_[(head_ + i) % cap]);
+    return out;
 }
 
 std::string Profiler::Report(size_t frames) const {
     std::string out;
-    const size_t start = frames == 0 || frames >= ring_.size() ? 0 : ring_.size() - frames;
-    for (size_t i = ring_.size(); i > start; --i) {
-        const Sample& s = ring_[i - 1];
+    const size_t n = frames == 0 || frames >= count_ ? count_ : frames;
+    const size_t start = count_ - n;
+    const size_t cap = ring_.size();
+    for (size_t i = count_; i > start; --i) {
+        const Sample& s = ring_[(head_ + i - 1) % cap];
         char buf[64];
         std::snprintf(buf, sizeof(buf), "frame %llu total=%.3fms", 
                       static_cast<unsigned long long>(s.frame), s.totalMs);

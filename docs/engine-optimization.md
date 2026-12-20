@@ -125,6 +125,14 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.2m 本轮新增：Profiler 环形缓冲 O(1) 写入
+
+- `Profiler` 内部改为真正的环形缓冲（`head_` + 计数），满 512 帧后 `PushSample`
+  直接覆盖最旧样本，不再每帧 `erase(begin)` memmove 整个 ring。
+- 新增 `Recent(n)` 返回最近 n 帧的时间顺序快照；编辑器性能面板改用 `Recent(120)`，
+  不再复制完整 512 样本。`Ring()` 保留为兼容的时间顺序快照接口。
+- 单测 869/869 通过。
+
 ### 2.2l 本轮新增：分脚本耗时诊断
 
 - `ScriptRuntime::Tick` 为每个 `ScriptInst` 记录最近一次 `on_update` 耗时与 0.9/0.1 EMA；

@@ -83,8 +83,8 @@ void ProfilerPanel::Draw(EditorContext& ctx) {
         // engine stage (runtime scripts/tick, draw setup/main/terrain, post)
         // dominates without switching to an external sampling profiler.
         ImGui::Separator();
-        const auto& ring = core::Profiler::Get().Ring();
-        const size_t window = std::min<size_t>(ring.size(), 120);
+        const std::vector<core::Profiler::Sample> ring = core::Profiler::Get().Recent(120);
+        const size_t window = ring.size();
         ImGui::Text("阶段耗时（最近 %zu 帧）", window);
         struct StageRow {
             const char* name = nullptr;
@@ -94,7 +94,7 @@ void ProfilerPanel::Draw(EditorContext& ctx) {
         };
         std::vector<StageRow> rows;
         if (window > 0) {
-            for (size_t fi = ring.size() - window; fi < ring.size(); ++fi) {
+            for (size_t fi = 0; fi < window; ++fi) {
                 const core::Profiler::Sample& sample = ring[fi];
                 for (int k = 0; k < sample.slotCount; ++k) {
                     const char* name = sample.slots[k].name;
