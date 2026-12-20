@@ -125,6 +125,12 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.2g 本轮新增：Profiler 名称驻留零分配
+
+- `core/profiler.cpp` 的 `InternProfileName` 索引改为 `unordered_map<string_view, size_t>`
+  （键指向稳定 deque 字符串），`AddTiming` 每帧十余次 scope 查找不再构造临时 `std::string`
+  （作用域名普遍超过 SSO，此前每次都会堆分配）。
+
 ### 2.2f 本轮新增：绘制 scratch 复用 + 编辑器能力
 
 - `DrawSystem::Draw` 的 HUD anchor 列表与蒙皮 pose cache 改为成员 scratch（`anchorEnts_ /

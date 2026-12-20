@@ -4,6 +4,7 @@
 #include <cstring>
 #include <deque>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 
 namespace neon::core {
@@ -38,16 +39,18 @@ void Profiler::EndFrame() {
 
 // B10: profile names are interned once (deque: existing element references
 // survive push_back), so AddTiming compares pointers instead of strcmp-ing
-// every slot every frame.
+// every slot every frame. The index uses string_view keys pointing into the
+// deque strings, so the per-call lookup no longer constructs a temporary
+// std::string (most scope names exceed the SSO buffer and used to allocate).
 const char* InternProfileName(const char* name) {
     static std::deque<std::string> pool;
-    static std::unordered_map<std::string, size_t> index;
+    static std::unordered_map<std::string_view, size_t> index;
     if (!name) return nullptr;
-    auto it = index.find(name);
+    auto it = index.find(std::string_view(name));
     if (it != index.end()) return pool[it->second].c_str();
     const size_t at = pool.size();
     pool.emplace_back(name);
-    index.emplace(name, at);
+    index.emplace(std::string_view(pool[at]), at);
     return pool[at].c_str();
 }
 
