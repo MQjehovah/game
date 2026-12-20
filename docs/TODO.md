@@ -176,6 +176,8 @@
   新增 `Recent(n)`，性能面板改用最近 120 帧；单测 869/869。
 - **2026-12-21 编辑器撤销覆盖**：灯光 / 环境全部 inspector 控件接入
   `EditLightCommand` / `EditEnvironmentCommand` 并支持拖动合并；smoke 0 失败。
+- **2026-12-21 Lua 参数快路径**：`PushValue` 标量/扁平表不再构造环检测集合；
+  inspector 相机正交尺寸/画面比例接入撤销栈；单测 869/869。
 
 ---
 

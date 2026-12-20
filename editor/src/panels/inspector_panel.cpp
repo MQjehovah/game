@@ -147,12 +147,22 @@ void InspectorPanel::Draw(EditorContext& ctx) {
                     &entities, selected, ApplyCameraOrthoProp, oldOrtho, e.cameraOrtho));
             }
             if (e.cameraOrtho) {
-                if (ImGui::DragFloat("正交尺寸", &e.cameraOrthoSize, 0.1f, 0.1f, 2000.0f))
+                const float oldOrthoSize = e.cameraOrthoSize;
+                if (ImGui::DragFloat("正交尺寸", &e.cameraOrthoSize, 0.1f, 0.1f, 2000.0f)) {
                     sceneDirty = true;
+                    history.Push(std::make_unique<EditPropertyCommand<float>>(
+                        &entities, selected, ApplyCameraOrthoSizeProp, oldOrthoSize,
+                        e.cameraOrthoSize));
+                }
             }
-            if (ImGui::DragFloat("画面比例", &e.cameraAspect, 0.005f, 0.0f, 4.0f, "%.3f")) {
-                if (e.cameraAspect > 0.001f && e.cameraAspect < 0.5f) e.cameraAspect = 0.5f;
-                sceneDirty = true;
+            {
+                const float oldAspect = e.cameraAspect;
+                if (ImGui::DragFloat("画面比例", &e.cameraAspect, 0.005f, 0.0f, 4.0f, "%.3f")) {
+                    if (e.cameraAspect > 0.001f && e.cameraAspect < 0.5f) e.cameraAspect = 0.5f;
+                    sceneDirty = true;
+                    history.Push(std::make_unique<EditPropertyCommand<float>>(
+                        &entities, selected, ApplyCameraAspectProp, oldAspect, e.cameraAspect));
+                }
             }
             ImGui::TextDisabled("画面比例: 运行时游戏区的宽高比(0=默认16:9); 蓝框即此视野预览");
             ImGui::TextDisabled("将相机实体选中并设为视图: 使用右上角相机菜单的\"跟随选中\"");

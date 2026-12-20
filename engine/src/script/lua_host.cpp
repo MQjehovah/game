@@ -223,6 +223,44 @@ Value PopValueImpl(lua_State* L, int index, int depth, std::unordered_set<const 
 }
 
 void PushValue(lua_State* L, const Value& v) {
+    // Scalar fast path: most script arguments (numbers, bools, strings) never
+    // need the cycle-detection set or the deep-stack reservation. This used to
+    // allocate an unordered_set per argument per call.
+    if (v.type == Value::Type::Nil) { lua_pushnil(L); return; }
+    if (v.type == Value::Type::Number) { lua_pushnumber(L, v.number); return; }
+    if (v.type == Value::Type::Bool) { lua_pushboolean(L, v.boolean ? 1 : 0); return; }
+    if (v.type == Value::Type::String) {
+        lua_pushlstring(L, v.str.data(), v.str.size());
+        return;
+    }
+    // Flat table fast path (entity handles {id,gen}, var tables of scalars):
+    // with only scalar children no cycle is possible, so skip the heap-allocated
+    // seen set as well.
+    if (v.type == Value::Type::Table && v.table) {
+        bool flat = true;
+        for (const Value& item : v.table->array)
+            if (item.type == Value::Type::Table) { flat = false; break; }
+        if (flat) {
+            for (const auto& kv : v.table->fields)
+                if (kv.second.type == Value::Type::Table) { flat = false; break; }
+        }
+        if (flat) {
+            if (!lua_checkstack(L, 4)) {
+                lua_pushnil(L);
+                return;
+            }
+            lua_newtable(L);
+            for (size_t i = 0; i < v.table->array.size(); ++i) {
+                PushValue(L, v.table->array[i]);
+                lua_rawseti(L, -2, static_cast<int>(i) + 1);
+            }
+            for (const auto& kv : v.table->fields) {
+                PushValue(L, kv.second);
+                lua_setfield(L, -2, kv.first.c_str());
+            }
+            return;
+        }
+    }
     // Reserve enough Lua stack for the whole recursion up front so the
     // per-level checks above are cheap no-ops instead of repeated reallocations.
     if (!lua_checkstack(L, kMaxConversionDepth * 2 + 32)) {

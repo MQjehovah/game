@@ -125,6 +125,14 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.2o 本轮新增：Lua 参数推送快路径 + 相机编辑撤销
+
+- `LuaHost::PushValue` 增加标量快路径（Nil/Number/Bool/String）与扁平表快路径
+  （实体 handle `{id,gen}`、纯标量 var 表）：不再为每个参数构造
+  `unordered_set` 环检测集合，也不再为标量参数预留 2000 级 Lua 栈。
+- Inspector 相机“正交尺寸 / 画面比例”接入 `EditPropertyCommand` 撤销栈。
+- 单测 869/869、编辑器 smoke 0 失败。
+
 ### 2.2n 本轮新增：灯光/环境编辑撤销覆盖
 
 - `EditLightCommand` / `EditEnvironmentCommand`：inspector 在“光源”和“环境 / 天空盒”
