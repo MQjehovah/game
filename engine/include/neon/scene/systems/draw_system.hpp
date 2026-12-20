@@ -309,6 +309,9 @@ private:
     // HUD anchor entity list and the skinned pose cache (both were locals).
     std::vector<std::pair<ecs::Entity, math::Vec3>> anchorEnts_;
     std::unordered_map<uint64_t, std::vector<math::Mat4>> poseCache_;
+    // Last ECS structural version Build() synced against (0 forces a full
+    // rescan on the first Build / after Clear).
+    uint64_t lastWorldStructure_ = 0;
     // Instanced-batch lookup: hash(mesh + material) -> open batch indices. The
     // previous linear scan over every open batch was O(batches) per item (the
     // Rift map alone has hundreds of distinct materials).

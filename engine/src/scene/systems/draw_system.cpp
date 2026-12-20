@@ -174,14 +174,24 @@ void DrawSystem::Build(ecs::World& world, AnimationSystem& anims) {
     // Rebuild the hash index only when something actually died; in steady
     // state this used to clear + re-insert ~1400 keys (and allocate nodes)
     // every single frame. New items insert their key at the append site below.
-    const size_t drawCountBefore = draws_.size();
-    draws_.erase(std::remove_if(draws_.begin(), draws_.end(),
-                                [&](const DrawItem& d) { return !world.Alive(d.ent); }),
-                 draws_.end());
-    if (draws_.size() != drawCountBefore) {
-        drawKeys_.clear();
-        drawKeys_.reserve(draws_.size() * 2 + 16);
-        for (const DrawItem& d : draws_) drawKeys_.insert(EntityKey(d.ent));
+    // World::StructureVersion() only advances on entity/component structural
+    // changes, so steady-state frames skip the dead-item scan, the hash index
+    // rebuild and all four component-view rescans (SceneMesh/Sprite/Tilemap/
+    // Decal). Animation override sync still runs every frame because component
+    // values can change without a structural mutation.
+    const uint64_t structureVersion = world.StructureVersion();
+    const bool structureChanged = structureVersion != lastWorldStructure_;
+    if (structureChanged) {
+        lastWorldStructure_ = structureVersion;
+        const size_t drawCountBefore = draws_.size();
+        draws_.erase(std::remove_if(draws_.begin(), draws_.end(),
+                                    [&](const DrawItem& d) { return !world.Alive(d.ent); }),
+                     draws_.end());
+        if (draws_.size() != drawCountBefore) {
+            drawKeys_.clear();
+            drawKeys_.reserve(draws_.size() * 2 + 16);
+            for (const DrawItem& d : draws_) drawKeys_.insert(EntityKey(d.ent));
+        }
     }
     // Task 12: per-entity animation state lives in AnimationSystem (not the
     // draw items). Drop the state+binding of every entity whose draw item is
@@ -205,6 +215,7 @@ void DrawSystem::Build(ecs::World& world, AnimationSystem& anims) {
                                {ov->clip, ov->loop, ov->speed, ov->crossFade, true});
         }
     }
+    if (structureChanged) {
     auto contains = [this](ecs::Entity e) { return drawKeys_.count(EntityKey(e)) != 0; };
     auto view = world.ViewAll<SceneMesh>();
     for (size_t i = 0; i < view.Size(); ++i) {
@@ -455,6 +466,7 @@ void DrawSystem::Build(ecs::World& world, AnimationSystem& anims) {
         draws_.push_back(std::move(item));
         drawKeys_.insert(EntityKey(ent));
     }
+    } // structureChanged
 }
 
 // B6: re-sync the alive-entity index after every append site in BuildDrawList
@@ -2269,6 +2281,7 @@ bool DrawSystem::HasSkinned(ecs::Entity e) const {
 
 void DrawSystem::Clear() {
     draws_.clear();
+    lastWorldStructure_ = 0;
     drawKeys_.clear();
     drawBatches_.clear();
     batchModels_.clear();

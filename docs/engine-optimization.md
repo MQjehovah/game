@@ -125,6 +125,13 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.2j 本轮新增：ECS 结构版本驱动增量建表
+
+- `ecs::World` 新增 `StructureVersion()`，在 Create/Destroy/Clear 与组件 Add/Remove
+  时递增；`DrawSystem::Build` 仅在结构版本变化时执行死项清理与
+  SceneMesh/Sprite/Tilemap/Decal 视图重扫，稳态帧 `draw.build` 进一步降到 **约 0.42 ms**。
+- 最新 RV 180 帧 bench：avg **12.89 ms**、稳态 **约 7.7 ms**；单测 869/869。
+
 ### 2.2i 本轮新增：完整性修复与资产质量
 
 - **编辑器 smoke 全绿**：修复 11 个失败——插件发现只扫一层导致 `plugins/examples/asset_vault`

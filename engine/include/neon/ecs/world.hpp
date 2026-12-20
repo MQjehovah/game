@@ -221,6 +221,11 @@ public:
     bool Alive(Entity e) const;
     void Clear();
     size_t EntityCount() const { return aliveCount_; }
+    // Monotonic counter bumped by every structural mutation (Create/Destroy/
+    // Clear, adding/removing a component). Consumers that cache a projection of
+    // the world (e.g. DrawSystem's draw list) can skip rescanning unchanged
+    // frames; value-based edits to existing components do not bump it.
+    uint64_t StructureVersion() const { return structureVersion_; }
 
     // --- Components ---
     template <class T>
@@ -237,7 +242,10 @@ public:
         // Idempotent: a second Add for the same entity leaves the existing
         // component in place (overwriting sparse would orphan the old dense
         // entry and corrupt pool iteration).
-        if (!pool.Has(e.id)) pool.Add(e.id, value);
+        if (!pool.Has(e.id)) {
+            pool.Add(e.id, value);
+            ++structureVersion_;
+        }
         return pool.Get(e.id);
     }
 
@@ -265,7 +273,11 @@ public:
             return;
         }
         if (!Alive(e)) return;
-        GetPool<T>().Remove(e.id);
+        Pool<T>& pool = GetPool<T>();
+        if (pool.Has(e.id)) {
+            pool.Remove(e.id);
+            ++structureVersion_;
+        }
     }
 
     template <class T>
@@ -367,6 +379,7 @@ private:
     size_t aliveCount_ = 0;
     std::vector<std::unique_ptr<IPool>> pools_;
     std::unordered_map<std::type_index, size_t> poolIndex_;
+    uint64_t structureVersion_ = 1;
 };
 
 // Systems operate on the world; the game registers them in order.

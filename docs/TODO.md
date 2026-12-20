@@ -165,6 +165,8 @@
 - **2026-12-21 完整性与资产质量**：编辑器 smoke 修复 11 项失败（插件嵌套发现、脚本列表
   测试顺序、项目资产目录绝对路径判定）；BC1 压缩纹理生成 mipmap（失败回退 linear）；
   `SameMaterial`/`MaterialHash` 单一来源并删除重复实现。
+- **2026-12-21 ECS 结构版本**：`World::StructureVersion()` 驱动 DrawSystem 增量扫描，
+  稳态 `draw.build` 约 0.42 ms；RV 180 帧 avg 12.89 ms；单测 869/869。
 
 ---
 

@@ -25,6 +25,7 @@ Entity World::Create() {
         freeIds_.pop_back();
     }
     ++aliveCount_;
+    ++structureVersion_;
     return {id, generations_[id]};
 }
 
@@ -38,6 +39,7 @@ void World::Destroy(Entity e) {
     freeIds_.push_back(e.id);
     --aliveCount_;
     for (auto& pool : pools_) pool->Remove(e.id);
+    ++structureVersion_;
 }
 
 bool World::Alive(Entity e) const {
@@ -49,6 +51,7 @@ void World::Clear() {
     freeIds_.clear();
     aliveCount_ = 0;
     for (auto& pool : pools_) pool->Clear();
+    ++structureVersion_;
 }
 
 } // namespace neon::ecs
