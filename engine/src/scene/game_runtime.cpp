@@ -91,22 +91,6 @@ gfx::Color ParseColorHex(const std::string& hex) {
             byte(hex[5], hex[6]) / 255.0f, 1.0f};
 }
 
-// Two materials render identically (same shader/textures/scalars/flags), so
-// their entities can share one instanced draw. Exact float equality is fine:
-// materials are copied from the same resolved source, and materials that
-// merely have numerically identical values are safe to batch.
-bool SameMaterial(const gfx::Material& a, const gfx::Material& b) {
-    return a.shader.id == b.shader.id && a.albedo.id == b.albedo.id &&
-           a.metallicRoughness.id == b.metallicRoughness.id &&
-           a.occlusion.id == b.occlusion.id && a.emissive.id == b.emissive.id &&
-           a.tint.r == b.tint.r && a.tint.g == b.tint.g && a.tint.b == b.tint.b &&
-           a.tint.a == b.tint.a && a.shininess == b.shininess && a.metallic == b.metallic &&
-           a.roughness == b.roughness && a.aoStrength == b.aoStrength &&
-           a.emissiveIntensity == b.emissiveIntensity && a.lit == b.lit &&
-           a.transparent == b.transparent && a.doubleSided == b.doubleSided &&
-           a.alphaTest == b.alphaTest && a.alphaCutoff == b.alphaCutoff;
-}
-
 // Case-insensitive suffix match ("main.JSON" counts as a .json prefab).
 bool HasSuffix(const std::string& s, const std::string& suffix) {
     if (s.size() < suffix.size()) return false;

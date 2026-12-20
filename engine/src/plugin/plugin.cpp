@@ -178,15 +178,25 @@ bool PluginManifest::LoadJson(const std::string& text, std::string* err) {
 std::vector<PluginManifest> DiscoverPlugins(const std::string& baseDir) {
     std::vector<PluginManifest> out;
     const std::string pluginsDir = baseDir + "/plugins";
+    // Scan direct children plus one nested level (plugins/examples/<name>):
+    // bundled example plugins live under examples/, and a depth-1 scan made
+    // them invisible to the editor even though their manifests were valid.
+    std::vector<std::string> candidates;
     for (const std::string& sub : ListDirectories(pluginsDir)) {
+        const std::string dir = pluginsDir + "/" + sub;
+        candidates.push_back(dir);
+        for (const std::string& nested : ListDirectories(dir))
+            candidates.push_back(dir + "/" + nested);
+    }
+    for (const std::string& dir : candidates) {
         PluginManifest m;
         std::string err;
-        const std::string text = ReadFileText(pluginsDir + "/" + sub + "/plugin.json");
+        const std::string text = ReadFileText(dir + "/plugin.json");
         if (text.empty() || !m.LoadJson(text, &err)) {
             // Invalid plugins are skipped, never fatal to the host.
             continue;
         }
-        m.dir = pluginsDir + "/" + sub;
+        m.dir = dir;
         out.push_back(std::move(m));
     }
     // Deterministic load order: dependencies first is the caller's job; here

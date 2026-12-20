@@ -125,6 +125,18 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.2i 本轮新增：完整性修复与资产质量
+
+- **编辑器 smoke 全绿**：修复 11 个失败——插件发现只扫一层导致 `plugins/examples/asset_vault`
+  不可见（现支持一层嵌套）、脚本列表 smoke 假定最后一个实体干净（现选空脚本实体）、
+  项目切换后资产目录为绝对路径而 smoke 只接受相对路径。
+- **BC1 压缩纹理 mipmap**：`CreateTextureCompressed` 上传后生成 mip 链并使用
+  trilinear 过滤；若驱动不支持压缩格式 GenerateMipmap 则回退 base-level linear。
+- **材质 Key 单一来源**：`SameMaterial` 与 `MaterialHash` 统一放在
+  `game_runtime_priv.hpp`，`draw_system` 的批量材质缓存直接调用 `MaterialHash`，
+  删除 `game_runtime.cpp` 中未使用的重复 `SameMaterial`。
+- 编辑器 smoke `--smoke-test 240`：**exit 0 / 0 FAIL**；单测 869/869。
+
 ### 2.2h 本轮新增：GL uniform 值缓存
 
 - GL `Program::UniformSlot` 增加最近上传值缓存（float/vec2/vec3/vec4/int/mat4）；

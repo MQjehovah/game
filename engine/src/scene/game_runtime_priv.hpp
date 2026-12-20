@@ -7,6 +7,8 @@
 //
 // NOT installed -- lives in engine/src/scene next to the runtime sources.
 
+#include <cstdint>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -142,6 +144,37 @@ inline bool SameMaterial(const gfx::Material& a, const gfx::Material& b) {
            a.emissiveIntensity == b.emissiveIntensity && a.lit == b.lit &&
            a.transparent == b.transparent && a.doubleSided == b.doubleSided &&
            a.alphaTest == b.alphaTest && a.alphaCutoff == b.alphaCutoff;
+}
+
+// Must stay in lock-step with SameMaterial above (single source of truth for
+// the batch-key fields alongside it). Used by DrawItem's cached material hash.
+inline uint64_t MaterialHash(const gfx::Material& m,
+                             uint64_t seed = 1469598103934665603ull) {
+    uint64_t h = seed;
+    auto mix = [&h](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
+    auto mixF = [&mix](float f) {
+        uint32_t bits = 0;
+        std::memcpy(&bits, &f, sizeof(bits));
+        mix(bits);
+    };
+    mix(m.shader.id);
+    mix(m.albedo.id);
+    mix(m.metallicRoughness.id);
+    mix(m.occlusion.id);
+    mix(m.emissive.id);
+    mixF(m.tint.r);
+    mixF(m.tint.g);
+    mixF(m.tint.b);
+    mixF(m.tint.a);
+    mixF(m.shininess);
+    mixF(m.metallic);
+    mixF(m.roughness);
+    mixF(m.aoStrength);
+    mixF(m.emissiveIntensity);
+    mixF(m.alphaCutoff);
+    mix((m.lit ? 1ull : 0ull) | (m.transparent ? 2ull : 0ull) |
+        (m.doubleSided ? 4ull : 0ull) | (m.alphaTest ? 8ull : 0ull));
+    return h;
 }
 
 // Returns the mesh to draw for one entity given a camera position: the single

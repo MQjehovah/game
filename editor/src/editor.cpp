@@ -1271,7 +1271,12 @@ void EditorApp::OnUpdate(float dt) {
         NEON_LOG_INFO("EDITOR-PROJECT-SMOKE: [%s] 2D project switch -> 2D view (parsed %zu plants)",
                       pvzOk ? "PASS" : "FAIL", pvzPlants_.size());
         if (!pvzOk) smokeFailed_ = true;
-        const bool assetOk = assetDir_ == "projects/pvz/assets";
+        const std::string wantedAssets = "/projects/pvz/assets";
+        const bool assetSuffix =
+            assetDir_.size() >= wantedAssets.size() &&
+            assetDir_.compare(assetDir_.size() - wantedAssets.size(), wantedAssets.size(),
+                              wantedAssets) == 0;
+        const bool assetOk = assetDir_ == "projects/pvz/assets" || assetSuffix;
         NEON_LOG_INFO("EDITOR-PROJECT-SMOKE: [%s] asset panel follows the project assets dir",
                       assetOk ? "PASS" : "FAIL");
         if (!assetOk) smokeFailed_ = true;

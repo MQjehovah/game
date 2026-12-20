@@ -24,7 +24,7 @@
    深度纹理；post 图的 depth pass 改为**全屏编码**该深度（`kDepthEncodeFragmentShader`）写入消费端
    读取的彩码深度，不再 `DrawSsaoDepthCasters` 重画全部 caster。`ResolveDepth` 不支持（无 MSAA/驱动）时
    自动回退旧 caster 路径。实测 depth pass 走 encode 分支、AO 效果保留（与旧路径 17.7% 像素差，因真实最近
-   深度优于旧的 painter's-order 深度），像素回归 PASS，`neon_tests` 维持 9 个基线失败。
+   深度优于旧的 painter's-order 深度），像素回归 PASS；当前单测 869/869 全过。
    - 遗留小项：`ssaoCasters_` 仍在收集（B4 路径下只浪费少量 CPU，可后续按 `depthResolved_` 关掉）。
    - **SSAO 修复（已落地）**：根因有三——① 深度顶点 shader 写 `vViewDepth = -clip.w`；GL 下 `clip.w`
      才是正的视图距离，`-clip.w` 为负 → `clamp(...,0,1)` 全变 0（几何深度恒 0，天空=clear=1）；
@@ -162,6 +162,9 @@
   单测 869/869。
 - **2026-12-21 GL uniform 值缓存**：`UniformSlot` 缓存最近上传值，相同值跳过 glUniform*；
   RV 180 帧 avg 13.16 ms、稳态 7.33 ms、draw.main 约 2.0 ms；单测 869/869。
+- **2026-12-21 完整性与资产质量**：编辑器 smoke 修复 11 项失败（插件嵌套发现、脚本列表
+  测试顺序、项目资产目录绝对路径判定）；BC1 压缩纹理生成 mipmap（失败回退 linear）；
+  `SameMaterial`/`MaterialHash` 单一来源并删除重复实现。
 
 ---
 

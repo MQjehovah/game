@@ -1859,35 +1859,10 @@ void DrawSystem::Draw(gfx::Renderer& renderer, const gfx::Camera& camera, const 
     // hash only narrows the candidates; SameMaterial still decides, so hash
     // collisions are harmless. The material half is cached on the DrawItem
     // (materials are fixed after resolve), so per frame only the mesh handle
-    // is mixed in.
-    auto hashMaterial = [](const gfx::Material& m, uint64_t h) {
-        auto mix = [&h](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
-        auto mixF = [&mix](float f) {
-            uint32_t bits = 0;
-            std::memcpy(&bits, &f, sizeof(bits));
-            mix(bits);
-        };
-        mix(m.shader.id);
-        mix(m.albedo.id);
-        mix(m.metallicRoughness.id);
-        mix(m.occlusion.id);
-        mix(m.emissive.id);
-        mixF(m.tint.r);
-        mixF(m.tint.g);
-        mixF(m.tint.b);
-        mixF(m.tint.a);
-        mixF(m.shininess);
-        mixF(m.metallic);
-        mixF(m.roughness);
-        mixF(m.aoStrength);
-        mixF(m.emissiveIntensity);
-        mixF(m.alphaCutoff);
-        mix((m.lit ? 1ull : 0ull) | (m.transparent ? 2ull : 0ull) |
-            (m.doubleSided ? 4ull : 0ull) | (m.alphaTest ? 8ull : 0ull));
-        return h;
-    };
-    constexpr uint64_t kBatchHashSeed = 1469598103934665603ull;
-    auto batchKey = [&](uint64_t materialHash, const gfx::Mesh& mesh) {
+    // is mixed in. MaterialHash lives next to SameMaterial in
+    // game_runtime_priv.hpp so the compared and hashed field lists cannot
+    // drift apart.
+    auto batchKey = [](uint64_t materialHash, const gfx::Mesh& mesh) {
         return (materialHash ^ mesh.Handle().vao) * 1099511628211ull;
     };
     drawBatches_.clear();
@@ -2022,7 +1997,7 @@ void DrawSystem::Draw(gfx::Renderer& renderer, const gfx::Camera& camera, const 
             // O(1) lookup instead of a linear scan over every open batch (the
             // Rift map alone opens hundreds of distinct materials per frame).
             if (!item.batchMaterialHashValid) {
-                item.batchMaterialHash = hashMaterial(item.mat, kBatchHashSeed);
+                item.batchMaterialHash = MaterialHash(item.mat);
                 item.batchMaterialHashValid = true;
             }
             const uint64_t key = batchKey(item.batchMaterialHash, drawMesh);

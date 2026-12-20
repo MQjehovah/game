@@ -835,10 +835,11 @@ public:
         g.BindTexture(glc::Texture2D, id);
         g.TexParameteri(glc::Texture2D, glc::TextureWrapS, glc::ClampToEdge);
         g.TexParameteri(glc::Texture2D, glc::TextureWrapT, glc::ClampToEdge);
-        // Only the base level is uploaded (no mip chain for compressed data);
-        // use plain linear filtering so minification bilinearly samples the
-        // base level instead of shimmering.
-        g.TexParameteri(glc::Texture2D, glc::TextureMinFilter, glc::Linear);
+        // Mipmapped trilinear + anisotropy: generate the BC1 mip chain after
+        // upload so distant compressed textures stop shimmering. If the
+        // driver rejects GenerateMipmap for the compressed format, fall back
+        // to base-level linear filtering (previous behaviour).
+        g.TexParameteri(glc::Texture2D, glc::TextureMinFilter, glc::LinearMipmapLinear);
         g.TexParameteri(glc::Texture2D, glc::TextureMagFilter, glc::Linear);
         {
             gl::GLint maxAniso = 1;
@@ -863,6 +864,13 @@ public:
                          width, height, err);
             g.DeleteTextures(1, &id);
             return {};
+        }
+        g.GenerateMipmap(glc::Texture2D);
+        err = g.GetError();
+        if (err != glc::NoError) {
+            // Format not mipmap-generatable on this driver: keep the base level
+            // only and switch back to non-mipmapped linear sampling.
+            g.TexParameteri(glc::Texture2D, glc::TextureMinFilter, glc::Linear);
         }
         g.BindTexture(glc::Texture2D, 0);
         StoreTexture(++nextTextureId_, GLTexture{id, width, height});

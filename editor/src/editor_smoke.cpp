@@ -638,7 +638,16 @@ void EditorApp::RunUISmokeTest() {
     // every entry is equal - add appends, remove erases, multiple allowed,
     // and each change is a single undo step.
     {
-        const int idx = static_cast<int>(entities_.size()) - 1;
+        int idx = -1;
+        // The previous smoke section leaves a script mounted on its selected
+        // entity; pick the last entity that is still a clean slate instead of
+        // assuming the previous selection was not the last one.
+        for (int i = static_cast<int>(entities_.size()) - 1; i >= 0; --i) {
+            if (entities_[static_cast<size_t>(i)].scripts.empty()) {
+                idx = i;
+                break;
+            }
+        }
         check(idx >= 0, "script list: smoke has an entity");
         if (idx >= 0) {
             SetSelection(idx);
