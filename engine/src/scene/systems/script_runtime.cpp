@@ -7,6 +7,8 @@
 // Godot-style input action map moved here.
 #include "neon/scene/systems/script_runtime.hpp"
 
+#include <chrono>
+
 #include "neon/bt/behavior_tree.hpp"
 #include "neon/core/log.hpp"
 #include "neon/core/pack.hpp"
@@ -255,7 +257,19 @@ void ScriptRuntime::Tick(float dt, ecs::World& world, script::ScriptContext& ctx
         args.clear();
         args.push_back(inst.entityArg);
         args.push_back(script::Value::Num(dt));
+        const ecs::Entity ent = inst.ent;
+        const auto t0 = std::chrono::steady_clock::now();
         CallEntity(ctx, inst, inst.onUpdate, "on_update", args);
+        const float ms = std::chrono::duration<float, std::milli>(
+                             std::chrono::steady_clock::now() - t0)
+                             .count();
+        // CallEntity may have grown scripts_ (SpawnPrefab); index si still
+        // names the same original entry, but guard against despawning it.
+        if (si < scripts_.size() && scripts_[si].ent == ent) {
+            ScriptInst& cur = scripts_[si];
+            cur.frameMs = ms;
+            cur.emaMs = cur.emaMs <= 0.0f ? ms : cur.emaMs * 0.9f + ms * 0.1f;
+        }
     }
 }
 

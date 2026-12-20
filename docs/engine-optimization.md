@@ -125,6 +125,14 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.2l 本轮新增：分脚本耗时诊断
+
+- `ScriptRuntime::Tick` 为每个 `ScriptInst` 记录最近一次 `on_update` 耗时与 0.9/0.1 EMA；
+  `GameRuntime::Scripts()` 暴露实例列表，编辑器上下文新增 `playScriptTimings` 回调。
+- 编辑器性能面板新增“脚本耗时（EMA，前 8）”表，按脚本路径聚合排序，
+  可直接区分慢 Lua 脚本与引擎调用开销。
+- 单测 869/869、编辑器 smoke 0 失败。
+
 ### 2.2k 本轮新增：GPU 计时查询
 
 - `IRenderBackend` 新增可选 GPU 计时接口（`SupportsGpuTiming / GpuTimerBegin /

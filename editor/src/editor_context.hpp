@@ -12,6 +12,7 @@
 #include <functional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "history.hpp"
@@ -154,6 +155,9 @@ struct EditorContext {
     std::function<std::size_t()> playBodyCount;
     std::function<std::size_t()> playBtCount;
     std::function<std::size_t()> playScriptCount;
+    // Per-script EMA update timings (path + ms), aggregated from the play
+    // runtime's ScriptRuntime instances for the profiler panel.
+    std::function<std::vector<std::pair<std::string, float>>()> playScriptTimings;
     // 输入映射面板（Task 13）：InputMapState 仍由 EditorApp 持有（OnEvent 监听
     // 按键写回 listenAction），注入指针；Load/Save 保留为 EditorApp 方法
     // （OnCreate 也调 Load），经回调访问。

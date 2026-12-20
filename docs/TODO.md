@@ -170,6 +170,8 @@
 - **2026-12-21 编辑器性能面板**：新增复制 120 帧 Profiler 报告到剪贴板、重置采样按钮。
 - **2026-12-21 GPU 计时查询**：GL `GL_TIME_ELAPSED` 环形异步查询，`gpu.scene` / `gpu.post`
   进入性能面板与 `--bench` 的 `BENCH-GPU`；RV 实测 GPU scene≈5.2ms、post≈0.28ms；单测 869/869。
+- **2026-12-21 分脚本耗时诊断**：`ScriptInst` 记录 frameMs/EMA，编辑器性能面板显示
+  “脚本耗时（EMA，前 8）”；单测 869/869、编辑器 smoke 0 失败。
 
 ---
 

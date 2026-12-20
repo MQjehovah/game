@@ -44,6 +44,10 @@ public:
         // Cached entity handle table passed as the first on_update argument;
         // reusing it removes one Lua-table heap allocation per script per frame.
         script::Value entityArg;
+        // Per-instance update timing (last frame + smoothed EMA), measured by
+        // ScriptRuntime::Tick and surfaced in the editor profiler.
+        float frameMs = 0.0f;
+        float emaMs = 0.0f;
     };
     // 每个已加载 chunk 捕获的 handler 句柄缓存（keyed by backend + "|" + full
     // path）。Lua/JS host 共享一个全局环境，后加载的 chunk 会覆盖 on_start/

@@ -144,6 +144,34 @@ void ProfilerPanel::Draw(EditorContext& ctx) {
         }
         ImGui::SameLine();
         if (ImGui::SmallButton("重置采样")) core::Profiler::Get().Reset();
+
+        // Per-script update timing (EMA, aggregated by script path) so a slow
+        // Lua gameplay script is immediately distinguishable from engine cost.
+        if (ctx.playScriptTimings) {
+            std::vector<std::pair<std::string, float>> timings = ctx.playScriptTimings();
+            if (!timings.empty()) {
+                std::sort(timings.begin(), timings.end(),
+                          [](const auto& a, const auto& b) { return a.second > b.second; });
+                ImGui::Separator();
+                ImGui::Text("脚本耗时（EMA，前 8）");
+                if (ImGui::BeginTable("##script_timings", 2,
+                                      ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+                                          ImGuiTableFlags_SizingStretchProp)) {
+                    ImGui::TableSetupColumn("脚本", ImGuiTableColumnFlags_WidthStretch);
+                    ImGui::TableSetupColumn("ms", ImGuiTableColumnFlags_WidthFixed, 64.0f);
+                    ImGui::TableHeadersRow();
+                    const size_t count = std::min<size_t>(timings.size(), 8);
+                    for (size_t i = 0; i < count; ++i) {
+                        ImGui::TableNextRow();
+                        ImGui::TableSetColumnIndex(0);
+                        ImGui::TextUnformatted(timings[i].first.c_str());
+                        ImGui::TableSetColumnIndex(1);
+                        ImGui::Text("%.3f", timings[i].second);
+                    }
+                    ImGui::EndTable();
+                }
+            }
+        }
         *ctx.profilerDrawn = true;
     }
     ImGui::End();

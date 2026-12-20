@@ -370,6 +370,17 @@ bool EditorApp::OnCreate() {
     ctx_.playBodyCount = [this]() { return play_ ? play_->PhysicsBodyCount() : 0; };
     ctx_.playBtCount = [this]() { return play_ ? play_->BehaviorTreeCount() : 0; };
     ctx_.playScriptCount = [this]() { return play_ ? play_->ScriptCount() : 0; };
+    ctx_.playScriptTimings = [this]() {
+        std::vector<std::pair<std::string, float>> out;
+        if (!play_) return out;
+        std::unordered_map<std::string, float> sums;
+        for (const auto& inst : play_->Scripts().Instances()) {
+            if (inst.emaMs > 0.0f) sums[inst.path] += inst.emaMs;
+        }
+        out.reserve(sums.size());
+        for (const auto& kv : sums) out.emplace_back(kv.first, kv.second);
+        return out;
+    };
     panels_.Register(std::make_unique<ProfilerPanel>(&showProfiler_));
     // 输入映射面板（Task 13）：InputMapState 仍由 EditorApp 持有（OnEvent 监听
     // 按键写回 listenAction），注入指针；Load/Save 经回调（OnCreate:481 已调 Load）。

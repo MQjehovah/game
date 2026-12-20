@@ -342,6 +342,9 @@ public:
     // Stats for the editor profiler / debug panels.
     size_t EntityCount() const { return world_.EntityCount(); }
     size_t ScriptCount() const { return scriptRuntime_.Count(); }
+    // Per-instance script list + timings (editor profiler / diagnostics).
+    const ScriptRuntime& Scripts() const { return scriptRuntime_; }
+    ScriptRuntime& Scripts() { return scriptRuntime_; }
     size_t BehaviorTreeCount() const { return btRuntime_.Count(); }
     size_t DrawCount() const { return drawSystem_.DrawCount(); }
     size_t PhysicsBodyCount() const { return physics_.BodyCount(); }
