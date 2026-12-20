@@ -167,6 +167,7 @@
   `SameMaterial`/`MaterialHash` 单一来源并删除重复实现。
 - **2026-12-21 ECS 结构版本**：`World::StructureVersion()` 驱动 DrawSystem 增量扫描，
   稳态 `draw.build` 约 0.42 ms；RV 180 帧 avg 12.89 ms；单测 869/869。
+- **2026-12-21 编辑器性能面板**：新增复制 120 帧 Profiler 报告到剪贴板、重置采样按钮。
 
 ---
 

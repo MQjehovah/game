@@ -127,6 +127,12 @@ void ProfilerPanel::Draw(EditorContext& ctx) {
             }
             ImGui::EndTable();
         }
+        if (ImGui::SmallButton("复制报告")) {
+            const std::string report = core::Profiler::Get().Report(120);
+            ImGui::SetClipboardText(report.c_str());
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("重置采样")) core::Profiler::Get().Reset();
         *ctx.profilerDrawn = true;
     }
     ImGui::End();

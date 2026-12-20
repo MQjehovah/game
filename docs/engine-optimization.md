@@ -157,6 +157,8 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
 - `core/profiler.cpp` 的 `InternProfileName` 索引改为 `unordered_map<string_view, size_t>`
   （键指向稳定 deque 字符串），`AddTiming` 每帧十余次 scope 查找不再构造临时 `std::string`
   （作用域名普遍超过 SSO，此前每次都会堆分配）。
+- 编辑器性能面板新增“复制报告 / 重置采样”：导出最近 120 帧的 `Profiler::Report` 到剪贴板，
+  或清空采样重新记录。
 
 ### 2.2f 本轮新增：绘制 scratch 复用 + 编辑器能力
 
