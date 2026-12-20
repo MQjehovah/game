@@ -1814,6 +1814,7 @@ void Renderer::CompositeSceneToBackbuffer() {
         Flush2D();
         return;
     }
+    GpuTimerScope gpuPost(backend_.get(), "gpu.post");
     // The scene rendered into the (possibly multisample) HDR target; resolve
     // into the single-sample source before any pass samples it.
     // Every recorded motion vector is rasterized in ONE pass before anything

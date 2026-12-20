@@ -788,6 +788,13 @@ void EditorApp::OnShutdown() {
         if (!profile.empty())
             NEON_LOG_CAT(core::LogCategory::Core, core::LogLevel::Info, "BENCH-PROFILE %s",
                          profile.c_str());
+        if (gfx::IRenderBackend* backend = renderer_.Backend()) {
+            const float gpuScene = backend->GpuTimerLastMs("gpu.scene");
+            const float gpuPost = backend->GpuTimerLastMs("gpu.post");
+            if (gpuScene >= 0.0f || gpuPost >= 0.0f)
+                NEON_LOG_CAT(core::LogCategory::Core, core::LogLevel::Info,
+                             "BENCH-GPU scene=%.2fms post=%.2fms", gpuScene, gpuPost);
+        }
     }
     gfx::ImGuiNeon_Shutdown();
     renderer_.Shutdown();

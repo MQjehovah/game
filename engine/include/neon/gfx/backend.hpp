@@ -152,6 +152,16 @@ public:
     }
     virtual void DestroyParticleSim(ParticleSimHandle sim) { (void)sim; }
 
+    // --- GPU timer queries (optional) ----------------------------------------
+    // Backends that can measure GPU-side pass duration expose Begin/End around
+    // a GPU work range and report the last completed duration asynchronously
+    // (no pipeline stall; returns -1 until a result is available). Backends
+    // without support keep the no-op defaults and report -1.
+    virtual bool SupportsGpuTiming() const { return false; }
+    virtual void GpuTimerBegin(const char* name) { (void)name; }
+    virtual void GpuTimerEnd(const char* name) { (void)name; }
+    virtual float GpuTimerLastMs(const char* name) { (void)name; return -1.0f; }
+
     // Shadow-map depth target: an FBO whose only attachment is a depth texture
     // (no color buffer). Depth is written by the rasterizer; sample it with
     // BindShadowMap and compare manually in the shader (no hardware shadow
@@ -274,6 +284,25 @@ public:
     }
     // True if the depth buffer is functional (some drivers expose a broken one).
     virtual bool DepthAvailable() const = 0;
+};
+
+// RAII GPU-timing range: Begin on construction, End on scope exit. No-op on
+// backends without GpuTimer support (default implementations).
+class GpuTimerScope {
+public:
+    GpuTimerScope(IRenderBackend* backend, const char* name)
+        : backend_(backend), name_(name) {
+        if (backend_) backend_->GpuTimerBegin(name_);
+    }
+    ~GpuTimerScope() {
+        if (backend_) backend_->GpuTimerEnd(name_);
+    }
+    GpuTimerScope(const GpuTimerScope&) = delete;
+    GpuTimerScope& operator=(const GpuTimerScope&) = delete;
+
+private:
+    IRenderBackend* backend_ = nullptr;
+    const char* name_ = nullptr;
 };
 
 std::unique_ptr<IRenderBackend> CreateOpenGLBackend();

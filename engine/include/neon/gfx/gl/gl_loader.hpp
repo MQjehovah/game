@@ -19,6 +19,7 @@ using GLsizeiptr = long long;
 using GLintptr = long long;
 using GLboolean = unsigned char;
 using GLchar = char;
+using GLuint64 = unsigned long long;
 
 struct GLProcs {
 #define NEON_GL_FUNC(ret, name, params) ret(NEON_GL_API* name) params;

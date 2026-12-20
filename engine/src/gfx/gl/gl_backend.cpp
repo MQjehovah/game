@@ -46,6 +46,9 @@ constexpr gl::GLenum Repeat = 0x2901;
 constexpr gl::GLenum Linear = 0x2601;
 constexpr gl::GLenum Nearest = 0x2600;
 constexpr gl::GLenum LinearMipmapLinear = 0x2703;
+constexpr gl::GLenum TimeElapsed = 0x88BF;
+constexpr gl::GLenum QueryResult = 0x8866;
+constexpr gl::GLenum QueryResultAvailable = 0x8867;
 constexpr gl::GLenum TextureMaxAnisotropy = 0x84FE;
 constexpr gl::GLenum MaxTextureMaxAnisotropy = 0x84FF;
 constexpr gl::GLenum Blend = 0x0BE2;
@@ -333,6 +336,9 @@ public:
         for (auto& prog : shaders_)
             if (prog.id) g.DeleteProgram(prog.id);
         shaders_.clear();
+        for (auto& entry : gpuTimers_)
+            if (entry.second.queries[0]) g.DeleteQueries(GpuTimerState::kRing, entry.second.queries);
+        gpuTimers_.clear();
         if (whiteTex_.Valid()) {
             DestroyTexture(whiteTex_);
             whiteTex_ = {};
@@ -1183,6 +1189,61 @@ public:
         CheckError(name);
     }
 
+    // --- GPU timer queries (GL_TIME_ELAPSED, async polling) ------------------
+    // One ring of query objects per named range; results are polled on the next
+    // Begin/LastMs call so the CPU never blocks waiting for the GPU.
+    struct GpuTimerState {
+        static constexpr int kRing = 3;
+        gl::GLuint queries[kRing] = {};
+        int current = 0;
+        int last = 0;
+        bool active = false;
+        bool pending = false;
+        float lastMs = -1.0f;
+    };
+
+    bool SupportsGpuTiming() const override { return true; }
+
+    void PollGpuTimer(GpuTimerState& t) {
+        if (!t.pending) return;
+        auto& g = gl::GetGL();
+        gl::GLint available = 0;
+        g.GetQueryObjectiv(t.queries[t.last], glc::QueryResultAvailable, &available);
+        if (!available) return;
+        gl::GLuint64 ns = 0;
+        g.GetQueryObjectui64v(t.queries[t.last], glc::QueryResult, &ns);
+        t.lastMs = static_cast<float>(static_cast<double>(ns) * 1e-6);
+        t.pending = false;
+    }
+
+    void GpuTimerBegin(const char* name) override {
+        if (!name) return;
+        auto& g = gl::GetGL();
+        GpuTimerState& t = gpuTimers_[name];
+        if (t.queries[0] == 0) g.GenQueries(GpuTimerState::kRing, t.queries);
+        PollGpuTimer(t);
+        if (t.active) return;
+        t.current = (t.current + 1) % GpuTimerState::kRing;
+        g.BeginQuery(glc::TimeElapsed, t.queries[t.current]);
+        t.active = true;
+    }
+
+    void GpuTimerEnd(const char* name) override {
+        auto it = gpuTimers_.find(name);
+        if (it == gpuTimers_.end() || !it->second.active) return;
+        gl::GetGL().EndQuery(glc::TimeElapsed);
+        it->second.active = false;
+        it->second.last = it->second.current;
+        it->second.pending = true;
+    }
+
+    float GpuTimerLastMs(const char* name) override {
+        auto it = gpuTimers_.find(name);
+        if (it == gpuTimers_.end()) return -1.0f;
+        PollGpuTimer(it->second);
+        return it->second.lastMs;
+    }
+
     void BindTexture(int slot, TextureHandle texture) override {
         auto& g = gl::GetGL();
         const GLTexture* tex =
@@ -1555,6 +1616,7 @@ private:
     std::unordered_map<uint32_t, GLMesh> meshes_;
     std::vector<GLTexture> textures_;
     std::unordered_map<uint32_t, GLRenderTarget> renderTargets_;
+    std::unordered_map<std::string, GpuTimerState> gpuTimers_;
     uint32_t nextShaderId_ = 0;
     uint32_t nextRenderTargetId_ = 0;
     uint32_t nextTextureId_ = 0;

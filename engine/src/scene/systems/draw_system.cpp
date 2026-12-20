@@ -1279,6 +1279,7 @@ void DrawSystem::Draw(gfx::Renderer& renderer, const gfx::Camera& camera, const 
                       math::Vec2& uiOffset) {
     if (!content_.assets) return; // sim-only runtime draws nothing (running_ checked by caller)
     core::ScopedTimer drawTimer("runtime.draw");
+    gfx::GpuTimerScope gpuScene(renderer.Backend(), "gpu.scene");
     // Per-stage breakdown for the --bench profiler report. Cheap (clock reads
     // only) and lets a regression be attributed to setup/terrain/sort/shadow/
     // batching/main/vegetation without a sampling profiler attached.

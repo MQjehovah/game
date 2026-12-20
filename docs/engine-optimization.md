@@ -125,6 +125,16 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.2k 本轮新增：GPU 计时查询
+
+- `IRenderBackend` 新增可选 GPU 计时接口（`SupportsGpuTiming / GpuTimerBegin /
+  GpuTimerEnd / GpuTimerLastMs`），并提供 RAII `GpuTimerScope`；Vulkan/无支持后端保持 no-op。
+- GL 后端用 `GL_TIME_ELAPSED` 查询对象 + 3 槽环形异步回读（不阻塞管线）实现，
+  在 Shutdown 时销毁 query。
+- 插桩范围：`gpu.scene`（`DrawSystem::Draw`）与 `gpu.post`（`CompositeSceneToBackbuffer`）。
+- 编辑器性能面板显示 GPU 场景/后处理耗时；`--bench` 退出输出 `BENCH-GPU`。
+- RV 实测：**GPU scene ≈ 5.2 ms，GPU post ≈ 0.28 ms**（此前只有 CPU 提交时间，无法区分 GPU 成本）。
+
 ### 2.2j 本轮新增：ECS 结构版本驱动增量建表
 
 - `ecs::World` 新增 `StructureVersion()`，在 Create/Destroy/Clear 与组件 Add/Remove

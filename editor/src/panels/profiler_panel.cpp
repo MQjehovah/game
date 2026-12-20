@@ -58,6 +58,17 @@ void ProfilerPanel::Draw(EditorContext& ctx) {
             ImGui::Text("GPU 显存: 驱动未报告 (GL_NVX_gpu_memory_info / GL_ATI_meminfo 不可用)");
         }
 
+        // GPU-side pass timing from backend timer queries (async; -1 until a
+        // result is available or when the backend has no timer support).
+        gfx::IRenderBackend* backend = ctx.renderer->Backend();
+        const float gpuScene = backend ? backend->GpuTimerLastMs("gpu.scene") : -1.0f;
+        const float gpuPost = backend ? backend->GpuTimerLastMs("gpu.post") : -1.0f;
+        if (gpuScene >= 0.0f || gpuPost >= 0.0f) {
+            ImGui::Text("GPU 场景 %.2f ms | GPU 后处理 %.2f ms", gpuScene, gpuPost);
+        } else {
+            ImGui::TextDisabled("GPU 计时: 等待回读或后端不支持");
+        }
+
         ImGui::Separator();
         // Plot the ring buffer in chronological order (oldest = profiler.msHead)
         // so the graph reads left-to-right instead of jumping when the head
