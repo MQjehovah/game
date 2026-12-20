@@ -556,7 +556,7 @@ void ResolveEnvironmentResources();
     gfx::TrailSystem trails_; // scriptable ribbon trails (skill/projectile VFX)
     // Draw subsystem (Task 16): the render orchestration split out of
     // GameRuntime. Owns the draw list (draws_/drawKeys_/drawBatches_/batchModels_/
-    // drawBvh_/bvhVisible_/drawOrder_) + the vegetation cache (vegCache_) and the
+    // drawOrder_/drawSortKeys_) + the vegetation cache (vegCache_) and the
     // whole Draw body. GameRuntime forwards Draw/DrawCount/MeshForEntity to it and
     // wires the shared world_/cfg_/scriptCtx_/hosts_/hud_/sceneTree_/animations_/
     // projectiles_/sceneParticles_/scriptCanvas_/hiddenEntities_/uiScale_/uiOffset_

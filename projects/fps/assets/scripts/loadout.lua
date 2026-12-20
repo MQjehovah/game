@@ -101,15 +101,19 @@ local function refresh_ui()
   UISetFill("RateBar", clamp(rpm / 750.0, 0.04, 1))
   UISetFill("MagBar", clamp((w.mag or 0) / 40.0, 0.04, 1))
   UISetFill("RangeBar", clamp((w.range or 0) / 240.0, 0.04, 1))
+  UISetText("ModeLabel", string.format("MODE  %s", w.auto and "AUTO" or "SEMI"))
+  UISetText("ReloadLabel", string.format("RELOAD  %.2f S", w.reloadTime or 0))
+  UISetText("PelletsLabel", string.format("PELLETS  %d", math.floor(w.pellets or 1)))
   UISetText("BestScoreLabel", "BEST SCORE  " .. tostring(bestScore))
   UISetText("MissionLabel", "NEXT: " .. mission_title())
   for i, def in ipairs(weapons) do
     local btn = "Pick_" .. def.id
     if i == selectedIdx then
-      UISetColor(btn, 0.09, 0.48, 0.70, 1)
+      UISetColor(btn, 0.290, 0.290, 0.200, 1)
     else
-      UISetColor(btn, 0.10, 0.16, 0.24, 1)
+      UISetColor(btn, 0.114, 0.118, 0.086, 1)
     end
+    UISetVisible("Mark_" .. def.id, i == selectedIdx)
   end
 end
 
@@ -166,6 +170,7 @@ end
 function on_start(e)
   load_save()
   load_weapons()
+  SetVar("debugOverlay", 0)
   for i, w in ipairs(weapons) do
     if w.id == selectedId then
       selectedIdx = i

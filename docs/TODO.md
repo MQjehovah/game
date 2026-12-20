@@ -131,6 +131,23 @@
     `projects/physics_sandbox` 沙盒 demo+回归场景。
   - **Environment 资源**（`environments/*.env.json`）+ 场景引用（单一读取器消除镜像漂移）。
   - `IRenderBackend::ResolveDepth`（B4 前置）。
+- **2026-12-20 引擎优化批（阶段 0/1）**：`--bench` 增加 `BENCH-PROFILE` 分阶段输出；
+  地形块改为 halo 网格采样 + `HeightAndWeights` 共享群系权重（RV `draw.terrainUpd` 47.8→0.08 ms）；
+  移除每帧批量物品 BVH，改为主循环内联 AABB 视锥测试（`draw.batch` 4.2→0 ms，且不再重复
+  resolve/LOD）；绘制排序用 `std::sort`+索引 tie-break；地形/块构建临时缓冲复用；
+  `neon_editor_common / neon_editor_lib / neon_tests` 接入标准库 PCH。
+  RV 稳态单帧 65–72→14 ms；单测 869/869。详见 `docs/engine-optimization.md`。
+- **2026-12-20 引擎优化批（阶段 2）**：CSM 每级联按光锥 AABB 裁剪 caster、深度路径
+  跳过 painter 排序（RV `draw.setup` 2.5–3.7→1.0–1.9 ms，180 帧 avg 14.6 ms、稳态 8.4 ms）；
+  `Renderer::RecordShadowCasters` 收口三处重复提交，2D/调试/拖尾拆到
+  `renderer_overlay.cpp`；阴影 caster AABB 一次变换、空 hidden/highlight 表跳过逐项查找、
+  `post.composite/post.graph` 纳入 bench；FPS 增加跳跃缓冲 + coyote + 可变跳高、
+  拾取磁吸与按需掉落、霰弹多弹丸命中反馈合并（总伤害一次飘字/一次音效）、
+  开镜/冲刺 FOV 平滑（`cameraFov`）、清场波次奖励与 3s 快捷下一波、
+  `AnimationSystem` 空状态跳过 override 同步、`renderer_material.cpp` 拆出材质/uniform
+  提交、敌人出生预警粒子、爆头暴击色飘字、拾取提示、横移相机 roll；
+  `drawKeys_` 增量维护 + `ScriptRuntime::Tick` 复用参数缓冲/缓存实体表
+  （RV 180 帧 avg 14.4 ms、稳态 8–9 ms）。单测 869/869、FPS 冒烟通过。
 
 ---
 

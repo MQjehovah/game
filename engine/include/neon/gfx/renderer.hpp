@@ -679,6 +679,10 @@ private:
     // the pending command buffer in the Vulkan backend, so one target bind per
     // moving object cost two full GPU stalls per object per frame.
     void SubmitVelocity(const Mesh& mesh, const math::Mat4& model, const math::Mat4& prevModel);
+    // Single submission point for a 3D draw's shadow + SSAO/depth casters.
+    // Records BEFORE the main-camera frustum cull so off-screen casters still
+    // affect the visible region; honours material.castShadow / transparency.
+    void RecordShadowCasters(const ShadowSystem::ShadowDraw& caster, const Material& material);
     // Rasterizes every recorded motion vector into velocityRT_ in ONE pass, then
     // rebinds the main target. Called before the TAA resolve samples velocityRT_.
     void FlushVelocityPass();

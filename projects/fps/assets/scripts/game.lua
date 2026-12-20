@@ -17,11 +17,16 @@ local lookYaw = 0
 local lookPitch = 0
 local yvel = 0
 local grounded = true
+local coyoteT = 0
+local jumpBufferT = 0
 local aiming = false
 local spreadHeat = 0
 local bobTime = 0
 local bobAmount = 0
 local stepAcc = 0
+local fovCurrent = 65
+local sprinting = false
+local rollCurrent = 0
 
 local settings = { mouseSensitivity = 0.004, musicVolume = 0.7, sfxVolume = 0.8 }
 local bestScore = 0
@@ -70,6 +75,7 @@ local covers = {}
 local levelCfg = {}
 local waveIndex = 0
 local waveTimer = 0
+local waveClearAwarded = 0
 local kills = 0
 local score = 0
 
@@ -423,10 +429,11 @@ local function collide_player(pos, radius)
   return pos
 end
 
-local function hitscan(origin, dir, range, damage)
+local function hitscan(origin, dir, range, damage, deferFeedback)
   local wallDist = wall_distance(origin, dir, range)
   local bestEnt, bestT = nil, wallDist
   local headshot = false
+  local dmg = 0
   for _, t in ipairs(enemies) do
     if t.alive then
       local p = GetPosition(t.e)
@@ -456,17 +463,19 @@ local function hitscan(origin, dir, range, damage)
   }
   if bestEnt ~= nil then
     local hp = GetHealth(bestEnt)
-    local dmg = damage * (headshot and 2.0 or 1.0)
+    dmg = damage * (headshot and 2.0 or 1.0)
     if hp ~= nil then SetHealth(bestEnt, hp - dmg) end
     -- Hit reaction: scale punch so damage is FELT on the model.
     local victim = enemyByKey[string.format("%d_%d", bestEnt.id, bestEnt.gen)]
     if victim ~= nil then victim.punch = 0.12 end
-    hitImpact = 0.09
-    lastHitPoint = point
-    emit_burst(point, headshot and 10 or 7, 7, headshot and 1 or 1, headshot and 0.8 or 0.72, headshot and 0.3 or 0.28)
-    flash_fx_light(point, { r = 1, g = 0.55, b = 0.2, a = 1 }, 1.6, 5, 0.07)
-    PlaySfx("hit")
-    SpawnFloatText(point.x, point.y + 0.2, point.z, "-" .. math.floor(dmg), false, 0.7)
+    if not deferFeedback then
+      hitImpact = 0.09
+      lastHitPoint = point
+      emit_burst(point, headshot and 10 or 7, 7, 1, headshot and 0.8 or 0.72, headshot and 0.3 or 0.28)
+      flash_fx_light(point, { r = 1, g = 0.55, b = 0.2, a = 1 }, 1.6, 5, 0.07)
+      PlaySfx("hit")
+      SpawnFloatText(point.x, point.y + 0.2, point.z, "-" .. math.floor(dmg), headshot, 0.7)
+    end
   elseif wallDist < range then
     local wallPoint = {
       x = origin.x + dir.x * wallDist,
@@ -477,7 +486,7 @@ local function hitscan(origin, dir, range, damage)
     lastHitPoint = wallPoint
     emit_burst(wallPoint, 5, 5, 0.9, 0.7, 0.3)
   end
-  return bestEnt, point
+  return bestEnt, point, headshot, dmg
 end
 
 local function fire_weapon()
@@ -506,12 +515,34 @@ local function fire_weapon()
   local pellets = weapon.pellets or 1
   local tracerEnd = nil
   local aimScale = aiming and 0.55 or 1.0
+  -- Multi-pellet weapons (shotgun) apply every pellet's damage immediately but
+  -- defer the hit sound / impact burst / damage text until the loop ends, so
+  -- one trigger pull gives one hit confirm with the summed damage instead of
+  -- 8 overlapping sounds and 8 floating numbers.
+  local deferFeedback = pellets > 1
+  local anyHit, totalDmg, anyCrit, hitPoint = false, 0, false, nil
   for _ = 1, pellets do
     local spread = (weapon.spread or 0.008) * aimScale + spreadHeat * 0.006
     local py = lookYaw + (math.random() - 0.5) * 2 * spread
     local pp = lookPitch + (math.random() - 0.5) * 2 * spread
-    local _, hitPoint = hitscan(eye, forward_dir(py, pp), weapon.range or 120, weapon.damage or 20)
-    if tracerEnd == nil then tracerEnd = hitPoint end
+    local hitEnt, point, crit, dmg =
+      hitscan(eye, forward_dir(py, pp), weapon.range or 120, weapon.damage or 20, deferFeedback)
+    if hitEnt ~= nil then
+      anyHit = true
+      totalDmg = totalDmg + dmg
+      anyCrit = anyCrit or crit
+      hitPoint = point
+    end
+    if tracerEnd == nil then tracerEnd = point end
+  end
+  if deferFeedback and anyHit and hitPoint ~= nil then
+    hitImpact = 0.09
+    lastHitPoint = hitPoint
+    emit_burst(hitPoint, anyCrit and 12 or 8, 7, 1, anyCrit and 0.8 or 0.72,
+               anyCrit and 0.3 or 0.28)
+    flash_fx_light(hitPoint, { r = 1, g = 0.55, b = 0.2, a = 1 }, 1.6, 5, 0.07)
+    PlaySfx("hit")
+    SpawnFloatText(hitPoint.x, hitPoint.y + 0.2, hitPoint.z, "-" .. math.floor(totalDmg), anyCrit, 0.7)
   end
   spreadHeat = math.min(1, spreadHeat + 0.22)
   muzzleFlash = 0.055
@@ -590,6 +621,19 @@ local function spawn_enemy(type, pos)
   if def == nil then return nil end
   local e = SpawnPrefab(def.prefab, { x = pos.x, y = 1, z = pos.z })
   if e == nil then return nil end
+  -- Spawn telegraph: a short hot ember burst + flash so a wave materializing
+  -- behind or beside the player reads before it starts shooting.
+  EmitParticles({
+    pos = { x = pos.x, y = 1.0, z = pos.z },
+    count = (def.hp or 40) >= 250 and 26 or 12,
+    speedMin = 1.0, speedMax = 3.5,
+    lifeMin = 0.25, lifeMax = 0.5, sizeStart = 0.18, sizeEnd = 0.02,
+    color = { r = 0.784, g = 0.333, b = 0.239, a = 0.95 },
+    colorEnd = { r = 0.3, g = 0.08, b = 0.05, a = 0 },
+    gravity = -2, additive = true,
+  })
+  flash_fx_light({ x = pos.x, y = 1.0, z = pos.z }, { r = 1, g = 0.45, b = 0.25, a = 1 },
+                 1.8, 7, 0.2)
   SetScale(e, def.scale or 1, def.scale or 1, def.scale or 1)
   SetHealth(e, def.hp)
   SetEntityPlate(e, def.name, 1)
@@ -697,6 +741,9 @@ function on_start(e)
   spawn_rig()
   swayYaw, swayPitch = 0, 0
   recoilPitch, adsBlend, switchT, landDip = 0, 0, 0, 0
+  coyoteT, jumpBufferT = 0, 0
+  fovCurrent, sprinting = 65, false
+  rollCurrent = 0
   fxLights, fxTimers = {}, {}
   for i = 1, FX_COUNT do
     fxLights[i] = SpawnPrefab("muzzle_flash", { x = 0, y = -100, z = 0 })
@@ -706,7 +753,7 @@ function on_start(e)
   park_fx_light(bossLight)
   viewLight = SpawnPrefab("muzzle_flash", { x = 0, y = -100, z = 0 })
   if viewLight ~= nil then
-    SetEntityComponentField(viewLight, "light", "color", { r = 0.86, g = 0.92, b = 1.0, a = 1 })
+    SetEntityComponentField(viewLight, "light", "color", { r = 0.95, g = 0.93, b = 0.86, a = 1 })
     SetEntityComponentField(viewLight, "light", "intensity", 0.9)
     SetEntityComponentField(viewLight, "light", "radius", 3.2)
   end
@@ -715,6 +762,7 @@ function on_start(e)
   UISetVisible("PauseMenu", false)
   UISetVisible("GameOverPanel", false)
   UISetVisible("VictoryPanel", false)
+  SetVar("debugOverlay", 0)
 
   SetVar("cameraMouseLock", 1)
   lookYaw = GetVar("cameraYaw") or 0
@@ -724,6 +772,7 @@ function on_start(e)
 
   spawn_cover()
   waveIndex = 0
+  waveClearAwarded = 0
   waveTimer = 1.2
   kills = 0
   score = 0
@@ -764,27 +813,51 @@ local function update_player(dt)
   local right = { x = math.cos(cy), z = -math.sin(cy) }
   local ix = ActionAxis("move_strafe")
   local iz = ActionAxis("move_forward")
-  local speed = aiming and 3.2 or (ActionDown("sprint") and 8.5 or 5.5)
+  sprinting = ActionDown("sprint") and not aiming and iz > 0.1
+  local speed = aiming and 3.2 or (sprinting and 8.5 or 5.5)
   local dx = right.x * ix + fwd.x * iz
   local dz = right.z * ix + fwd.z * iz
   local moveMag = math.sqrt(dx * dx + dz * dz)
   if moveMag > 1 then
     dx, dz = dx / moveMag, dz / moveMag
   end
+  sprinting = sprinting and moveMag > 0.05
   bobAmount = math.min(1, moveMag)
   if bobAmount > 0.05 then
     bobTime = bobTime + dt * (aiming and 4.0 or 7.0)
   end
+  -- Field-of-view kick: ADS tightens the view (sniper more), sprint widens it.
+  -- Smoothed so the transition reads as a camera move, not a snap.
+  local targetFov = 65
+  if aiming then
+    targetFov = (weapon ~= nil and weapon.id == "sniper") and 38 or 50
+  elseif sprinting then
+    targetFov = 74
+  end
+  fovCurrent = fovCurrent + (targetFov - fovCurrent) * math.min(1, dt * 10)
+  -- Subtle strafe lean (camera roll); suppressed while aiming.
+  local rollTarget = (grounded and not aiming) and (-ix * 1.2) or 0
+  rollCurrent = rollCurrent + (rollTarget - rollCurrent) * math.min(1, dt * 8)
 
   local pos = GetPosition(player)
   if pos == nil then return end
   grounded = pos.y <= 0.001
-  if ActionDown("jump") and grounded then
+  if grounded then coyoteT = 0.10 end
+  -- Jump buffer + coyote time: a press slightly before landing or just after
+  -- stepping off a ledge still jumps, instead of being silently dropped.
+  if ActionPressed("jump") then jumpBufferT = 0.12 end
+  jumpBufferT = math.max(0, jumpBufferT - dt)
+  coyoteT = math.max(0, coyoteT - dt)
+  if jumpBufferT > 0 and (grounded or coyoteT > 0) then
     yvel = 7.5
     grounded = false
+    coyoteT = 0
+    jumpBufferT = 0
   end
   local wasAir = not grounded
   if not grounded then
+    -- Variable jump height: releasing the key early cuts the ascent.
+    if not ActionDown("jump") and yvel > 3.0 then yvel = 3.0 end
     yvel = yvel - 20 * dt
   end
   pos.y = pos.y + yvel * dt
@@ -832,6 +905,8 @@ local function update_camera()
   SetVar("cameraYaw", lookYaw)
   SetVar("cameraPitch", lookPitch)
   SetVar("cameraDist", CAM_DIST)
+  SetVar("cameraFov", fovCurrent)
+  SetVar("cameraRoll", rollCurrent)
   if shakeT > 0 then
     local f = GetVar("cameraFocus")
     if f ~= nil then
@@ -1211,10 +1286,25 @@ local function update_enemies(dt)
                        isBoss and 5.0 or 3.2, isBoss and 20 or 13,
                        isBoss and 0.4 or 0.22)
         if not isBoss then
-          if math.random() < 0.22 then
-            spawn_pickup("health", { x = t.home.x, y = 1.2, z = t.home.z })
-          elseif math.random() < 0.30 then
-            spawn_pickup("ammo", { x = t.home.x, y = 1.2, z = t.home.z })
+          -- Context-aware drops: lean toward what the player actually needs
+          -- instead of rolling a flat 22%/30% that mostly spawns full-health
+          -- or full-ammo pickups nobody can use.
+          local curHp = GetHealth(player) or MAX_HP
+          local needHealth = curHp <= MAX_HP * 0.60
+          local needAmmo = weapon ~= nil and reserve < (weapon.reserve or 180) * 0.25
+          local roll = math.random()
+          local drop = nil
+          if needHealth and roll < 0.30 then
+            drop = "health"
+          elseif needAmmo and roll < 0.45 then
+            drop = "ammo"
+          elseif roll < 0.18 then
+            drop = "health"
+          elseif roll < 0.36 then
+            drop = "ammo"
+          end
+          if drop ~= nil then
+            spawn_pickup(drop, { x = t.home.x, y = 1.2, z = t.home.z })
           end
         elseif bossLight ~= nil then
           park_fx_light(bossLight)  -- aura dies with the Juggernaut
@@ -1432,6 +1522,21 @@ end
 
 local function update_waves(dt)
   if waveIndex >= #(levelCfg.waves or {}) then return end
+  -- Pacing: once every spawned hostile is dead, award a wave-clear bonus and
+  -- pull the next wave in to at most 3 s instead of making the player wait out
+  -- the level's full delay timer. Unspawned waves still overlap on schedule.
+  if waveIndex > 0 and waveIndex > waveClearAwarded and alive_count() == 0 then
+    local bonus = 0
+    for w = waveClearAwarded + 1, waveIndex do bonus = bonus + 100 * w end
+    waveClearAwarded = waveIndex
+    score = score + bonus
+    local pp = GetPosition(player)
+    if pp ~= nil then
+      SpawnFloatText(pp.x, pp.y + 1.9, pp.z, "WAVE CLEAR  +" .. tostring(bonus), true, 1.2)
+    end
+    PlaySfx("click")
+    if waveTimer > 3.0 then waveTimer = 3.0 end
+  end
   waveTimer = waveTimer - dt
   if waveTimer <= 0 then
     waveIndex = waveIndex + 1
@@ -1455,40 +1560,67 @@ local function update_pickups(dt)
     local p = GetPosition(pk.e)
     if p == nil then
       table.remove(pickups, i)
-    elseif dist2d(p.x, p.z, pp.x, pp.z) < 1.8 then
-      if pk.kind == "health" then
-        SetHealth(player, math.min(MAX_HP, (GetHealth(player) or MAX_HP) + 25))
-        PlaySfx("heal")
-      else
-        if weapon ~= nil then
-          reserve = reserve + math.floor((weapon.mag or 30) * 0.8)
-        end
-        PlaySfx("reload")
-      end
-      Despawn(pk.e)
-      table.remove(pickups, i)
     else
-      p.y = 1.2 + math.sin(clock * 3 + pk.phase) * 0.15
-      SetPosition(pk.e, p)
-      SetRotationY(pk.e, clock * 2.0)
-      i = i + 1
+      local d = dist2d(p.x, p.z, pp.x, pp.z)
+      if d < 1.7 then
+        if pk.kind == "health" then
+          SetHealth(player, math.min(MAX_HP, (GetHealth(player) or MAX_HP) + 25))
+          PlaySfx("heal")
+          SpawnFloatText(pp.x, pp.y + 1.75, pp.z, "+25 HP", false, 1.0)
+        else
+          if weapon ~= nil then
+            reserve = reserve + math.floor((weapon.mag or 30) * 0.8)
+          end
+          PlaySfx("reload")
+          SpawnFloatText(pp.x, pp.y + 1.75, pp.z, "+AMMO", false, 1.0)
+        end
+        Despawn(pk.e)
+        table.remove(pickups, i)
+      else
+        -- Magnet: inside 4.8 m pickups drift toward the player, so a kill drop
+        -- in the middle of a firefight is collected by moving near it rather
+        -- than requiring pixel-perfect walking over it.
+        if d < 4.8 and d > 0.001 then
+          local pull = (1.0 - d / 4.8) * 8.0 * dt
+          p.x = p.x + (pp.x - p.x) / d * pull
+          p.z = p.z + (pp.z - p.z) / d * pull
+        end
+        p.y = 1.0 + math.sin(clock * 3 + pk.phase) * 0.15
+        SetPosition(pk.e, p)
+        SetRotationY(pk.e, clock * 2.0)
+        i = i + 1
+      end
     end
   end
 end
 
 local function update_hud()
   local hp = GetHealth(player) or 0
+  local hpFrac = clamp(hp / MAX_HP, 0, 1)
   UISetText("HealthLabel", "HP " .. tostring(math.floor(math.max(0, hp))) .. " / " .. MAX_HP)
-  UISetFill("HealthBar", clamp(hp / MAX_HP, 0, 1))
+  UISetFill("HealthBar", hpFrac)
+  if hpFrac <= 0.30 then
+    UISetColor("HealthBar", 0.784, 0.333, 0.239, 1)
+    UISetColor("HealthLabel", 0.784, 0.333, 0.239, 1)
+  else
+    UISetColor("HealthBar", 0.949, 0.941, 0.902, 1)
+    UISetColor("HealthLabel", 0.949, 0.941, 0.902, 1)
+  end
   if weapon ~= nil then
-    UISetText("WeaponLabel", weapon.name or "Weapon")
+    UISetText("WeaponLabel", string.upper(weapon.name or "Weapon"))
     -- Mag/reserve come from JSON as doubles; format without the ".0".
     UISetText("AmmoLabel", string.format("%.0f / %.0f", mag, reserve))
+    local magMax = weapon.mag or 1
+    if mag <= math.max(1, magMax * 0.20) then
+      UISetColor("AmmoLabel", 0.784, 0.333, 0.239, 1)
+    else
+      UISetColor("AmmoLabel", 0.949, 0.941, 0.902, 1)
+    end
   end
-  UISetText("ScoreLabel", "Score " .. tostring(score))
-  UISetText("WaveLabel", "Wave " .. tostring(waveIndex) .. " / " .. tostring(#(levelCfg.waves or {})))
+  UISetText("ScoreLabel", "SCORE " .. tostring(score))
+  UISetText("WaveLabel", "WAVE " .. tostring(waveIndex) .. " / " .. tostring(#(levelCfg.waves or {})))
   local remaining = alive_count()
-  UISetText("ObjectiveLabel", (levelCfg.title or "Mission") .. "  -  Hostiles: " .. tostring(remaining))
+  UISetText("ObjectiveLabel", string.upper(levelCfg.title or "MISSION") .. "  //  HOSTILES " .. tostring(remaining))
 end
 
 function on_update(e, dt)
@@ -1554,7 +1686,7 @@ function on_render()
   local vp = GetViewportSize()
   local vw, vh = (vp and vp.w) or 1280, (vp and vp.h) or 720
 
-  if state == "playing" or state == "paused" then
+  if state == "playing" then
     local cx, cy = vw * 0.5, vh * 0.5
 
     -- Reload progress arc under the crosshair (subtle, only while reloading).
@@ -1562,16 +1694,16 @@ function on_render()
       local total = reloadDuration
       local frac = 1 - clamp(reloadTime / total, 0, 1)
       local rw = 70
-      DrawRect(cx - rw / 2, cy + 26, rw, 5, 0.03, 0.05, 0.09, 0.8)
-      DrawRect(cx - rw / 2 + 1, cy + 27, (rw - 2) * frac, 3, 0.35, 0.85, 1, 1)
-      DrawText("RELOADING", cx, cy + 44, 12, 0.6, 0.8, 0.95, 0.9, true, true)
+      DrawRect(cx - rw / 2, cy + 26, rw, 5, 0.043, 0.047, 0.035, 0.85)
+      DrawRect(cx - rw / 2 + 1, cy + 27, (rw - 2) * frac, 3, 0.812, 0.773, 0.588, 1)
+      DrawText("RELOADING", cx, cy + 44, 12, 0.812, 0.773, 0.588, 0.9, true, true)
     end
     local gap = aiming and 5 or 12
-    DrawRect(cx - gap - 8, cy - 1, 8, 2, 1, 1, 1, 0.9)
-    DrawRect(cx + gap, cy - 1, 8, 2, 1, 1, 1, 0.9)
-    DrawRect(cx - 1, cy - gap - 8, 2, 8, 1, 1, 1, 0.9)
-    DrawRect(cx - 1, cy + gap, 2, 8, 1, 1, 1, 0.9)
-    DrawRect(cx - 1, cy - 1, 2, 2, 1, 1, 1, 1)
+    DrawRect(cx - gap - 8, cy - 1, 8, 2, 0.949, 0.941, 0.902, 0.90)
+    DrawRect(cx + gap, cy - 1, 8, 2, 0.949, 0.941, 0.902, 0.90)
+    DrawRect(cx - 1, cy - gap - 8, 2, 8, 0.949, 0.941, 0.902, 0.90)
+    DrawRect(cx - 1, cy + gap, 2, 8, 0.949, 0.941, 0.902, 0.90)
+    DrawRect(cx - 1, cy - 1, 2, 2, 0.812, 0.773, 0.588, 1)
 
     local anchors = ScreenAnchors()
     local plates = EntityPlates()
@@ -1582,12 +1714,12 @@ function on_render()
         local p = plates[key]
         if enemyKeys[key] and p ~= nil and p.hp ~= nil and p.hp >= 0 then
           local w, h = 56, 5
-          DrawRect(a.x - w / 2, a.y - h, w, h, 0.03, 0.04, 0.07, 0.85)
+          DrawRect(a.x - w / 2, a.y - h, w, h, 0.043, 0.047, 0.035, 0.90)
           if p.hp > 0 then
             DrawRect(a.x - w / 2 + 1, a.y - h + 1, (w - 2) * clamp(p.hp, 0, 1), h - 2,
-                     0.95, 0.22, 0.2, 1)
+                     0.784, 0.333, 0.239, 1)
           end
-          DrawText(p.name or "Enemy", a.x, a.y - h - 16, 13, 1, 0.85, 0.85, 1, true, true)
+          DrawText(p.name or "Enemy", a.x, a.y - h - 16, 13, 0.949, 0.941, 0.902, 1, true, true)
         end
       end
     end
@@ -1595,21 +1727,21 @@ function on_render()
     -- Top-right minimap: player, enemies, pickups and cover.
     local mapS = 170
     local mapX, mapY = vw - mapS - 20, 20
-    DrawRect(mapX, mapY, mapS, mapS, 0.03, 0.06, 0.09, 0.90)
-    DrawRectOutline(mapX, mapY, mapS, mapS, 1.5, 0.35, 0.55, 0.85, 0.8)
+    DrawRect(mapX, mapY, mapS, mapS, 0.043, 0.047, 0.035, 0.90)
+    DrawRectOutline(mapX, mapY, mapS, mapS, 1.0, 0.910, 0.902, 0.867, 0.30)
     local function map_point(x, z)
       return mapX + mapS * 0.5 + x * (mapS / 48), mapY + mapS * 0.5 + z * (mapS / 48)
     end
     for _, c in ipairs(covers) do
       local mx, my = map_point(c.x, c.z)
-      DrawRect(mx - 2, my - 2, 4, 4, 0.55, 0.60, 0.68, 1)
+      DrawRect(mx - 2, my - 2, 4, 4, 0.725, 0.722, 0.671, 1)
     end
     for _, t in ipairs(enemies) do
       if t.alive then
         local p = GetPosition(t.e)
         if p ~= nil then
           local mx, my = map_point(p.x, p.z)
-          DrawRect(mx - 2, my - 2, 4, 4, 0.95, 0.25, 0.2, 1)
+          DrawRect(mx - 2, my - 2, 4, 4, 0.784, 0.333, 0.239, 1)
         end
       end
     end
@@ -1617,8 +1749,8 @@ function on_render()
       local p = GetPosition(pk.e)
       if p ~= nil then
         local mx, my = map_point(p.x, p.z)
-        DrawRect(mx - 1, my - 1, 3, 3, pk.kind == "health" and 0.35 or 0.35,
-                 pk.kind == "health" and 1 or 0.55, pk.kind == "health" and 0.55 or 1, 1)
+        DrawRect(mx - 1, my - 1, 3, 3, pk.kind == "health" and 0.561 or 0.812,
+                 pk.kind == "health" and 0.639 or 0.773, pk.kind == "health" and 0.420 or 0.588, 1)
       end
     end
     local pp = GetPosition(player)
@@ -1635,29 +1767,29 @@ function on_render()
           local sx = mx + dx * s * 7
           local sy = my + dz * s * 7
           if sx >= mapX and sx < mapX + mapS and sy >= mapY and sy < mapY + mapS then
-            DrawRect(sx - 1, sy - 1, 2, 2, 0.35, 0.85, 1, 0.55 - s * 0.06)
+            DrawRect(sx - 1, sy - 1, 2, 2, 0.812, 0.773, 0.588, 0.55 - s * 0.06)
           end
         end
       end
-      DrawRect(mx - 3, my - 3, 6, 6, 0.35, 0.85, 1, 1)
+      DrawRect(mx - 3, my - 3, 6, 6, 0.812, 0.773, 0.588, 1)
       local ang = math.atan(fz, fx) * 57.2958
       if ang < 0 then ang = ang + 360 end
       local arrows = { "→", "↘", "↓", "↙", "←", "↖", "↑", "↗" }
       local idx = (math.floor((ang + 22.5) / 45) % 8) + 1
-      DrawText(arrows[idx], mx, my, 18, 1, 0.85, 0.3, 1, true, true)
+      DrawText(arrows[idx], mx, my, 18, 0.812, 0.773, 0.588, 1, true, true)
     end
 
     if hitMarker > 0 then
-      DrawRect(cx - 8, cy - 8, 4, 4, 1, 0.35, 0.25, 1)
-      DrawRect(cx + 4, cy - 8, 4, 4, 1, 0.35, 0.25, 1)
-      DrawRect(cx - 8, cy + 4, 4, 4, 1, 0.35, 0.25, 1)
-      DrawRect(cx + 4, cy + 4, 4, 4, 1, 0.35, 0.25, 1)
+      DrawRect(cx - 8, cy - 8, 4, 4, 0.949, 0.941, 0.902, 1)
+      DrawRect(cx + 4, cy - 8, 4, 4, 0.949, 0.941, 0.902, 1)
+      DrawRect(cx - 8, cy + 4, 4, 4, 0.949, 0.941, 0.902, 1)
+      DrawRect(cx + 4, cy + 4, 4, 4, 0.949, 0.941, 0.902, 1)
     end
 
     if hitImpact > 0 and lastHitPoint ~= nil then
       local s = WorldToScreen(lastHitPoint.x, lastHitPoint.y, lastHitPoint.z)
       if s ~= nil then
-        DrawRect(s.x - 5, s.y - 5, 10, 10, 1, 0.72, 0.28, 0.95)
+        DrawRect(s.x - 5, s.y - 5, 10, 10, 0.812, 0.773, 0.588, 0.95)
       end
     end
 
@@ -1667,7 +1799,7 @@ function on_render()
       -- HP drops (a 30 HP player's heart beats faster than a 10 HP... no: the
       -- opposite reads better in playtests — faster when close to death).
       local beat = math.sin(clock * (5 + (35 - hp) * 0.15))
-      DrawRect(0, 0, vw, vh, 0.8, 0.05, 0.05, 0.10 + beat * 0.05)
+      DrawRect(0, 0, vw, vh, 0.784, 0.333, 0.239, 0.10 + beat * 0.05)
       if beat > 0.96 and not heartbeatLatch then
         heartbeatLatch = true
         PlaySfx("hit")
@@ -1678,9 +1810,9 @@ function on_render()
 
     -- Kill-streak combo banner with decay gauge.
     if combo >= 2 then
-      DrawText("COMBO x" .. combo, cx, 176, 30, 1, 0.85, 0.25, 1, true, true)
+      DrawText("COMBO x" .. combo, cx, 176, 30, 0.812, 0.773, 0.588, 1, true, true)
       local cw = 130 * (comboTimer / 3.0)
-      DrawRect(cx - cw / 2, 204, cw, 5, 1, 0.3, 0.1, 0.65)
+      DrawRect(cx - cw / 2, 204, cw, 5, 0.561, 0.537, 0.396, 0.65)
     end
 
     -- Boss overhead presence bar (top-center, wide).
@@ -1688,23 +1820,23 @@ function on_render()
       if t.alive and t.def.kind == "boss" then
         local hpB = GetHealth(t.e) or 0
         local bw = 420
-        DrawRect(cx - bw / 2 - 2, 44, bw + 4, 16, 0.03, 0.04, 0.08, 0.85)
+        DrawRect(cx - bw / 2 - 2, 44, bw + 4, 16, 0.043, 0.047, 0.035, 0.88)
         if t.def.hp ~= nil and t.def.hp > 0 then
-          DrawRect(cx - bw / 2, 46, bw * clamp(hpB / t.def.hp, 0, 1), 12, 0.85, 0.2, 0.85, 1)
+          DrawRect(cx - bw / 2, 46, bw * clamp(hpB / t.def.hp, 0, 1), 12, 0.784, 0.333, 0.239, 1)
         end
-        DrawText(t.def.name or "BOSS", cx, 20, 20, 0.9, 0.4, 0.95, 1, true, true)
+        DrawText(t.def.name or "BOSS", cx, 20, 20, 0.784, 0.333, 0.239, 1, true, true)
       end
     end
   end
 
   if waveFlash > 0 then
     local a = math.min(1, waveFlash / 0.4)
-    DrawRect(vw * 0.5 - 220, 128, 440, 76, 0.04, 0.07, 0.12, 0.9 * a)
-    DrawText("WAVE " .. tostring(waveIndex), vw * 0.5, 148, 42, 0.5, 0.0, 0.0, a, true, true)
+    DrawRect(vw * 0.5 - 220, 128, 440, 76, 0.043, 0.047, 0.035, 0.9 * a)
+    DrawText("WAVE " .. tostring(waveIndex), vw * 0.5, 148, 42, 0.812, 0.773, 0.588, a, true, true)
   end
 
   if stateTimer > 0 then
-    DrawRect(vw * 0.5 - 240, vh * 0.5 - 60, 480, 60, 0.03, 0.05, 0.09, 0.9)
-    DrawText(levelCfg.title or "Mission", vw * 0.5, vh * 0.5 - 42, 24, 0.4, 0.85, 1, 1, true, true)
+    DrawRect(vw * 0.5 - 240, vh * 0.5 - 60, 480, 60, 0.043, 0.047, 0.035, 0.90)
+    DrawText(levelCfg.title or "Mission", vw * 0.5, vh * 0.5 - 42, 24, 0.812, 0.773, 0.588, 1, true, true)
   end
 end

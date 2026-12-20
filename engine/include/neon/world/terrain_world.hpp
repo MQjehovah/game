@@ -25,6 +25,10 @@ public:
     explicit TerrainWorld(TerrainWorldConfig config);
 
     float Height(float x, float z) const;
+    // Height + biome weights from a single noise evaluation. The chunk mesh
+    // builder samples a dense grid, so avoiding the second climate noise pass
+    // (Weights() after Height()) removes a large share of streaming cost.
+    float HeightAndWeights(float x, float z, BiomeWeights* outWeights) const;
     // Height of the RENDERED triangle surface (not the bilinear analytic
     // sample). The near LOD draws triangles over the Height() grid, so physics
     // that samples Height() can sit a fraction of a metre off the visible
@@ -39,6 +43,7 @@ public:
 
 private:
     float RawHeight(float x, float z) const;
+    float RawHeightWithWeights(float x, float z, BiomeWeights* outWeights) const;
 
     TerrainWorldConfig config_;
 };

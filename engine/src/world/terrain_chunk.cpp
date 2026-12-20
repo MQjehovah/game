@@ -94,14 +94,51 @@ void BuildTerrainChunkData(const TerrainWorld& world, const TerrainChunkKey& key
     out.tint = BiomeTint(world.Weights(ox + size * 0.5f, oz + size * 0.5f));
 
     out.vertices.reserve(static_cast<size_t>(stride * stride) + 4u * stride);
+    out.indices.reserve(static_cast<size_t>(cells) * cells * 6 +
+                        4u * static_cast<size_t>(cells) * 6);
+
+    // Sample height + biome weights on a 1-cell halo grid once. Normals are
+    // derived from neighbouring grid heights instead of calling Normal() per
+    // vertex (which re-samples Height() four more times), and weights reuse the
+    // same climate evaluation as Height() rather than running it twice. This is
+    // the terrain streaming hot path (6 chunk builds/frame while driving).
+    const int gw = cells + 3;
+    std::vector<float> hgrid(static_cast<size_t>(gw) * static_cast<size_t>(gw));
+    std::vector<BiomeWeights> wgrid(static_cast<size_t>(gw) * static_cast<size_t>(gw));
+    for (int gj = 0; gj < gw; ++gj) {
+        const float z = oz + static_cast<float>(gj - 1) * cell;
+        for (int gi = 0; gi < gw; ++gi) {
+            const float x = ox + static_cast<float>(gi - 1) * cell;
+            const size_t g = static_cast<size_t>(gj) * gw + static_cast<size_t>(gi);
+            hgrid[g] = world.HeightAndWeights(x, z, &wgrid[g]);
+        }
+    }
 
     for (int j = 0; j <= cells; ++j) {
         for (int i = 0; i <= cells; ++i) {
             const float x = ox + static_cast<float>(i) * cell;
             const float z = oz + static_cast<float>(j) * cell;
+            const size_t g = static_cast<size_t>(j + 1) * gw + static_cast<size_t>(i + 1);
             TerrainVertex v;
-            v.position = {x, world.Height(x, z), z};
-            v.normal = world.Normal(x, z);
+            v.position = {x, hgrid[g], z};
+            // Central difference on the sampled grid (same convention as
+            // TerrainWorld::Normal, with the grid cell as the finite-difference
+            // step). The 4 extra analytic height samples per vertex were the
+            // dominant cost of streaming a chunk.
+            const float hl = hgrid[g - 1];
+            const float hr = hgrid[g + 1];
+            const float hd = hgrid[g - static_cast<size_t>(gw)];
+            const float hu = hgrid[g + static_cast<size_t>(gw)];
+            math::Vec3 n{hl - hr, 2.0f * cell, hd - hu};
+            const float len = n.Length();
+            if (len > 1e-6f) {
+                n.x /= len;
+                n.y /= len;
+                n.z /= len;
+            } else {
+                n = {0.0f, 1.0f, 0.0f};
+            }
+            v.normal = n;
             v.uv = {x * 0.25f, z * 0.25f};
 
             const float slope = 1.0f - v.normal.y;
@@ -110,7 +147,7 @@ void BuildTerrainChunkData(const TerrainWorld& world, const TerrainChunkKey& key
             const float snow = altSnow * (1.0f - SmoothStep(0.45f, 0.70f, slope));
             const float soil = Clamp01(1.0f - rock - snow);
             v.weights = {soil, rock, snow, 0.0f};
-            v.tint = BiomeTint(world.Weights(x, z));
+            v.tint = BiomeTint(wgrid[g]);
             out.vertices.push_back(v);
         }
     }

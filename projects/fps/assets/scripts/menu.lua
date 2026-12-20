@@ -42,8 +42,40 @@ local function load_settings()
     if type(root.loadout) == "string" and root.loadout ~= "" then
       loadoutId = root.loadout
     end
+    if type(root.nextScene) == "string" and root.nextScene ~= "" then
+      nextScene = root.nextScene
+    end
   end
   apply_audio()
+end
+
+local function mission_title(scene)
+  if string.find(scene, "level_01") ~= nil then return "PERIMETER BREACH" end
+  if string.find(scene, "level_02") ~= nil then return "SECTOR HOLD" end
+  if string.find(scene, "level_03") ~= nil then return "COMMAND CORE" end
+  return "DEPLOYMENT"
+end
+
+local function refresh_menu_identity()
+  local list = read_json("assets/data/weapons.json")
+  local w = nil
+  if list ~= nil then
+    for _, def in ipairs(list) do
+      if def.id == loadoutId then w = def; break end
+    end
+    if w == nil then w = list[1] end
+  end
+  if w ~= nil then
+    UISetText("MenuLoadoutName", string.upper(w.name or "ASSAULT RIFLE"))
+    UISetText("MenuLoadoutRole", string.upper(w.role or "PRIMARY WEAPON"))
+    UISetText("MenuLoadoutSpec", string.format("%d DMG // %d RND // %d M",
+      math.floor(w.damage or 0), math.floor(w.mag or 0), math.floor(w.range or 0)))
+    UISetText("MenuStatDamage", tostring(math.floor(w.damage or 0)))
+    UISetText("MenuStatMag", tostring(math.floor(w.mag or 0)))
+    UISetText("MenuStatRange", string.format("%d M", math.floor(w.range or 0)))
+  end
+  UISetText("MenuBestScore", tostring(bestScore))
+  UISetText("MenuNextMission", mission_title(nextScene))
 end
 
 local function refresh_options()
@@ -54,10 +86,12 @@ end
 
 function on_start(e)
   load_settings()
+  SetVar("debugOverlay", 0)
   UIShow("assets/ui/main_menu.ui.json")
   UISetVisible("MainMenu", true)
   UISetVisible("Options", false)
   refresh_options()
+  refresh_menu_identity()
   PlayMusic("menu", settings.musicVolume)
 end
 
@@ -117,8 +151,40 @@ end
 
 function on_render()
   -- Background fills the live game-area design space (not a fixed 1280x720).
+  -- Tactical terminal backdrop: warm black, left information band, right grid.
   local vp = GetViewportSize()
   local vw, vh = (vp and vp.w) or 1280, (vp and vp.h) or 720
-  DrawRect(0, 0, vw, vh, 0.02, 0.04, 0.07, 1)
-  DrawText("BEST SCORE  " .. tostring(bestScore), vw * 0.5, vh - 106, 16, 0.65, 0.72, 0.82, 1, true, true)
+  DrawRect(0, 0, vw, vh, 0.043, 0.047, 0.035, 1)
+  DrawRect(0, 68, 792, vh - 68, 0.031, 0.034, 0.026, 0.55)
+
+  local gridX = 800
+  local gridW = math.max(0, vw - gridX - 40)
+  local x = gridX
+  while x < vw - 40 do
+    DrawRect(x, 96, 1, 556, 0.91, 0.902, 0.867, 0.035)
+    x = x + 64
+  end
+  local y = 96
+  while y < 652 do
+    DrawRect(gridX, y, gridW, 1, 0.91, 0.902, 0.867, 0.035)
+    y = y + 64
+  end
+
+  -- Ghost wordmark and margin ticks keep the empty side from reading as a bug.
+  DrawText("NEONOPS", vw - 40, 596, 96, 0.91, 0.902, 0.867, 0.04, false, true)
+  local tick = 96
+  while tick < 652 do
+    DrawRect(24, tick, 6, 1, 0.812, 0.773, 0.588, 0.30)
+    tick = tick + 64
+  end
+
+  -- Four corner brackets frame the composition without a heavy vignette.
+  DrawRect(20, 88, 14, 1, 0.812, 0.773, 0.588, 0.45)
+  DrawRect(20, 88, 1, 14, 0.812, 0.773, 0.588, 0.45)
+  DrawRect(vw - 34, 88, 14, 1, 0.812, 0.773, 0.588, 0.45)
+  DrawRect(vw - 21, 88, 1, 14, 0.812, 0.773, 0.588, 0.45)
+  DrawRect(20, vh - 64, 14, 1, 0.812, 0.773, 0.588, 0.45)
+  DrawRect(20, vh - 77, 1, 14, 0.812, 0.773, 0.588, 0.45)
+  DrawRect(vw - 34, vh - 64, 14, 1, 0.812, 0.773, 0.588, 0.45)
+  DrawRect(vw - 21, vh - 77, 1, 14, 0.812, 0.773, 0.588, 0.45)
 end

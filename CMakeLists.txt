@@ -128,6 +128,8 @@ add_library(neon_gfx STATIC
   engine/src/gfx/trail.cpp
   engine/src/gfx/taa.cpp
   engine/src/gfx/renderer.cpp
+  engine/src/gfx/renderer_material.cpp
+  engine/src/gfx/renderer_overlay.cpp
   engine/src/gfx/gl/gl_loader.cpp
   engine/src/gfx/gl/gl_backend.cpp
 )
@@ -649,6 +651,7 @@ add_library(neon_editor_common STATIC
 )
 target_include_directories(neon_editor_common PUBLIC editor/src)
 target_link_libraries(neon_editor_common PUBLIC neon_engine)
+target_precompile_headers(neon_editor_common PRIVATE ${NEON_LAYER_PCH})
 if(MSVC)
   target_compile_options(neon_editor_common PRIVATE /W4 /permissive- /utf-8)
 elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
@@ -700,6 +703,7 @@ target_include_directories(neon_editor_lib
 target_link_libraries(neon_editor_lib
   PUBLIC neon_editor_common neon_imgui
   PRIVATE neon_engine)
+target_precompile_headers(neon_editor_lib PRIVATE ${NEON_LAYER_PCH})
 if(MSVC)
   target_compile_options(neon_editor_lib PRIVATE /W4 /permissive- /utf-8)
 elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
@@ -847,6 +851,7 @@ if(MINGW)
 endif()
 # server/game headers via the core libs' PUBLIC include dirs.
 target_include_directories(neon_tests PRIVATE third_party/stb plugins)
+target_precompile_headers(neon_tests PRIVATE ${NEON_LAYER_PCH})
 if(WIN32)
   target_compile_definitions(neon_tests PRIVATE
     NEON_PLUGIN_PHYSICS_PATH="$<TARGET_FILE:neon_plugin_physics>"

@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "neon/core/log.hpp"
+#include "neon/core/profiler.hpp"
 #include "neon/gfx/bloom.hpp"
 #include "neon/gfx/builtin_shaders.hpp"
 #include "gl_shaders.hpp" // GL transform of the single-source shaders
@@ -874,6 +875,18 @@ void Renderer::DrawMesh(const Mesh& mesh, const Material& material, const math::
     DrawMesh(mesh, material, model, nullptr);
 }
 
+void Renderer::RecordShadowCasters(const ShadowSystem::ShadowDraw& caster,
+                                   const Material& material) {
+    if (!shadowSystem_.Recording() || material.transparent) return;
+    if (shadowSystem_.Enabled() && material.castShadow)
+        shadowSystem_.RecordCaster(caster);
+    if (ssaoEnabled_ || ssrEnabled_ || planarReflectionEnabled_) {
+        ShadowSystem::ShadowDraw depthCaster = caster;
+        depthCaster.material = material;
+        ssaoCasters_.push_back(std::move(depthCaster));
+    }
+}
+
 void Renderer::DrawMesh(const Mesh& mesh, const Material& material, const math::Mat4& model,
                         const math::Mat4* prevModel) {
     if (!mesh.Valid()) return;
@@ -885,17 +898,13 @@ void Renderer::DrawMesh(const Mesh& mesh, const Material& material, const math::
     // shadows depend on the view direction - "shadows only on one side",
     // "turning toward the light there is no shadow". The shadow pass consumes
     // this list, so it must not be limited to the main camera's view.
-    if (shadowSystem_.Enabled() && shadowSystem_.Recording() && !material.transparent &&
-        material.castShadow)
-        shadowSystem_.RecordCaster({mesh.Handle(), model, {}, {}, 0, mesh.Bounds()});
-    // SSAO/SSR have their own colour-encoded depth pre-pass and do NOT depend
-    // on CSM being enabled: collect the caster whenever one is active.
-    // The SSAO/SSR colour-depth pre-pass only needs the caster list when the
-    // main-pass depth cannot be resolved for the post chain (no MSAA / a backend
-    // without ResolveDepth). Collecting otherwise is pure CPU waste.
-    if ((ssaoEnabled_ || ssrEnabled_ || planarReflectionEnabled_) && shadowSystem_.Recording() &&
-        !material.transparent)
-        ssaoCasters_.push_back({mesh.Handle(), model, {}, {}, 0, mesh.Bounds(), material});
+    {
+        ShadowSystem::ShadowDraw caster;
+        caster.mesh = mesh.Handle();
+        caster.model = model;
+        caster.bounds = mesh.Bounds();
+        RecordShadowCasters(caster, material);
+    }
 
     if (sceneState_.FrustumValid() &&
         !sceneState_.Frustum().Intersects(math::TransformAABB(mesh.Bounds(), model)))
@@ -1098,13 +1107,15 @@ void Renderer::DrawSkinnedMesh(const Mesh& mesh, const Material& material,
     int count = boneCount >= 0 ? std::min(boneCount, static_cast<int>(boneMatrices.size()))
                                : static_cast<int>(boneMatrices.size());
     count = std::min(count, 128);
-    if (shadowSystem_.Enabled() && shadowSystem_.Recording() && !material.transparent &&
-        material.castShadow)
-        shadowSystem_.RecordCaster({mesh.Handle(), model, {}, boneMatrices, count, mesh.Bounds()});
-    if ((ssaoEnabled_ || ssrEnabled_ || planarReflectionEnabled_) && shadowSystem_.Recording() &&
-        !material.transparent)
-        ssaoCasters_.push_back(
-            {mesh.Handle(), model, {}, boneMatrices, count, mesh.Bounds(), material});
+    {
+        ShadowSystem::ShadowDraw caster;
+        caster.mesh = mesh.Handle();
+        caster.model = model;
+        caster.bones = boneMatrices;
+        caster.boneCount = count;
+        caster.bounds = mesh.Bounds();
+        RecordShadowCasters(caster, material);
+    }
 
     if (sceneState_.FrustumValid() &&
         !sceneState_.Frustum().Intersects(math::TransformAABB(mesh.Bounds(), model)))
@@ -1156,27 +1167,29 @@ void Renderer::DrawMeshInstanced(const Mesh& mesh, const Material& material,
     // chunks and the instanced vegetation fields are the big winners.
     if (!material.transparent && instancedVisible_.size() > 1) {
         const math::Vec3 camPos = sceneState_.CamPos();
-        std::stable_sort(instancedVisible_.begin(), instancedVisible_.end(),
-                         [&camPos](const math::Mat4& a, const math::Mat4& b) {
-                             const float da = math::Distance(
-                                 math::Vec3{a.m[3], a.m[7], a.m[11]}, camPos);
-                             const float db = math::Distance(
-                                 math::Vec3{b.m[3], b.m[7], b.m[11]}, camPos);
-                             return da < db;
-                         });
+        // Equal-distance instances are interchangeable (opaque, depth-tested),
+        // so an unstable sort avoids stable_sort's per-call merge buffer.
+        std::sort(instancedVisible_.begin(), instancedVisible_.end(),
+                  [&camPos](const math::Mat4& a, const math::Mat4& b) {
+                      const float da = math::Distance(
+                          math::Vec3{a.m[3], a.m[7], a.m[11]}, camPos);
+                      const float db = math::Distance(
+                          math::Vec3{b.m[3], b.m[7], b.m[11]}, camPos);
+                      return da < db;
+                  });
     }
 
     // Instances are still recorded from the frustum-visible subset only: veg
     // fields batch thousands of instances and the off-screen ones are the
     // cheap-to-skip half. material.castShadow IS honoured, as in DrawMesh.
-    if (shadowSystem_.Enabled() && shadowSystem_.Recording() && !material.transparent &&
-        material.castShadow)
-        shadowSystem_.RecordCaster(
-            {mesh.Handle(), math::Mat4::Identity(), instancedVisible_, {}, 0, mesh.Bounds()});
-    if ((ssaoEnabled_ || ssrEnabled_ || planarReflectionEnabled_) && shadowSystem_.Recording() &&
-        !material.transparent)
-        ssaoCasters_.push_back({mesh.Handle(), math::Mat4::Identity(), instancedVisible_, {}, 0,
-                                mesh.Bounds(), material});
+    {
+        ShadowSystem::ShadowDraw caster;
+        caster.mesh = mesh.Handle();
+        caster.model = math::Mat4::Identity();
+        caster.models = instancedVisible_;
+        caster.bounds = mesh.Bounds();
+        RecordShadowCasters(caster, material);
+    }
 
     ShaderHandle shader = material.shader.Valid()
                               ? material.shader
@@ -1395,415 +1408,6 @@ void Renderer::DrawProjectedShadowSkinned(const Mesh& mesh, const math::Mat4& mo
     DrawProjectedShadowVerts(skinned, indices, model, lightDir, color);
 }
 
-void Renderer::ApplyMaterial(const Material& material, const math::Mat4& mvp,
-                             const math::Mat4& model, const math::Mat4& normalMat,
-                             ShaderHandle shader) {
-    backend_->UseShader(shader);
-    backend_->SetCullMode(material.doubleSided ? CullMode::None : CullMode::Back);
-    // Alpha-blended geometry keeps the DEPTH TEST (fragments behind opaque
-    // geometry are still rejected - without it every fur shell / particle
-    // layer stacks from every angle into a dark smear) and only disables the
-    // depth WRITE so blended pixels do not occlude later draws.
-    backend_->SetDepthTest(sceneState_.DepthAvailable() && material.depthTest,
-                           !material.transparent);
-    backend_->SetBlendMode(material.transparent
-                               ? (material.additive ? BlendMode::Additive : BlendMode::Alpha)
-                               : BlendMode::Opaque);
-
-    backend_->SetUniformMat4("uMVP", mvp);
-    backend_->SetUniformVec2("uTiling", {material.uvRepeat, material.uvRepeat});
-    // Per-vertex vegetation wind (lit shader bends the mesh; 0 = static).
-    backend_->SetUniformFloat("uWindSway", material.windSway);
-    backend_->BindTexture(0, material.albedo.Valid() ? material.albedo : white_);
-    backend_->SetUniformInt("uAlbedo", 0);
-    // G4 terrain splatmap: bind the grass texture + dirt/rock colors when the
-    // terrain shader variant is active (other shaders ignore these uniforms).
-    // Layered terrain reuses units 1/2/3 for its three texture arrays: the
-    // legacy splat path only needs unit 1 (grass albedo), and a terrain
-    // material does not sample metallic-roughness/occlusion, so no extra
-    // sampler slots are needed (the backend only exposes 25).
-    const bool terrainLayers = material.terrainAlbedoArray.Valid();
-    backend_->BindTexture(1, terrainLayers
-                                 ? material.terrainAlbedoArray
-                                 : (material.grassTex.Valid() ? material.grassTex : white_));
-    if (terrainLayers) {
-        backend_->SetUniformInt("uTerrainAlbedo", 1);
-        backend_->BindTexture(2, material.terrainNormalArray.Valid()
-                                     ? material.terrainNormalArray
-                                     : white_);
-        backend_->SetUniformInt("uTerrainNormal", 2);
-        backend_->BindTexture(3, material.terrainOrmArray.Valid()
-                                     ? material.terrainOrmArray
-                                     : white_);
-        backend_->SetUniformInt("uTerrainOrm", 3);
-        backend_->SetUniformInt("uHasTerrainLayers", 1);
-        for (int i = 0; i < 4; ++i) {
-            const char* layerNames[4] = {"uTerrainLayer0", "uTerrainLayer1",
-                                         "uTerrainLayer2", "uTerrainLayer3"};
-            const char* uvNames[4] = {"uTerrainUvScale0", "uTerrainUvScale1",
-                                      "uTerrainUvScale2", "uTerrainUvScale3"};
-            backend_->SetUniformInt(layerNames[i], material.terrainLayers[i]);
-            backend_->SetUniformFloat(uvNames[i], material.terrainUvScale[i]);
-        }
-        backend_->SetUniformFloat("uTerrainSnowLine", material.terrainSnowLine);
-    } else {
-        backend_->SetUniformInt("uGrassTex", 1);
-        backend_->SetUniformInt("uHasGrassTex", material.grassTex.Valid() ? 1 : 0);
-        backend_->SetUniformInt("uHasTerrainLayers", 0);
-    }
-    backend_->SetUniformVec4("uDirtColor",
-                             {material.dirtColor.r, material.dirtColor.g,
-                              material.dirtColor.b, material.dirtColor.a});
-    backend_->SetUniformVec4("uRockColor",
-                             {material.rockColor.r, material.rockColor.g,
-                              material.rockColor.b, material.rockColor.a});
-    backend_->SetUniformInt("uHasTexture", material.albedo.Valid() ? 1 : 0);
-    // Alpha cutout: the lit shader discards albedo.a < uAlphaTest when > 0.
-    // alphaTest survives only when there is an albedo to cut against and the
-    // material requests it (glTF MASK foliage cards + procedurally-tufted grass).
-    backend_->SetUniformFloat("uAlphaTest", material.alphaTest ? material.alphaCutoff : 0.0f);
-    // Coplanar layered content (decals, water sheets) gets a slope-scaled
-    // depth bias so the overlay wins/loses depth deterministically instead of
-    // z-fighting (see the Rift water-vs-riverbed investigation).
-    backend_->SetPolygonOffset(material.polygonOffset, material.polygonOffset);
-    backend_->SetUniformInt("uHasMR", material.metallicRoughness.Valid() ? 1 : 0);
-    backend_->SetUniformInt("uHasAO", material.occlusion.Valid() ? 1 : 0);
-    backend_->SetUniformInt("uHasEmissive", material.emissive.Valid() ? 1 : 0);
-    backend_->SetUniformFloat("uAOStrength", material.aoStrength);
-    backend_->SetUniformFloat("uEmissiveIntensity", material.emissiveIntensity);
-    backend_->SetUniformVec4("uTint", {material.tint.r, material.tint.g, material.tint.b, material.tint.a});
-    backend_->SetUniformFloat("uMetallic", material.metallic);
-    backend_->SetUniformFloat("uRoughness", material.roughness);
-    backend_->SetUniformFloat("uClearcoat", material.clearcoat);
-    backend_->SetUniformFloat("uClearcoatRoughness", material.clearcoatRoughness);
-    // Water params (only read by the dedicated water program).
-    backend_->SetUniformVec4("uWaterParams",
-                             {material.waterWaveScale, material.waterWaveSpeed,
-                              material.waterWaveStrength, material.waterSpecular});
-    backend_->SetUniformVec4("uWaterParams2", {material.waterSpecPower, 0.0f, 0.0f, 0.0f});
-    backend_->SetUniformVec4("uWaterDeep", {material.waterDeep.r, material.waterDeep.g,
-                                            material.waterDeep.b, 1.0f});
-    backend_->SetUniformVec4("uWaterShallow", {material.waterShallow.r, material.waterShallow.g,
-                                               material.waterShallow.b, 1.0f});
-    if (!terrainLayers) {
-        backend_->BindTexture(2, material.metallicRoughness);
-        backend_->BindTexture(3, material.occlusion);
-    }
-    backend_->SetUniformInt("uMR", 2);
-    backend_->SetUniformInt("uOcclusion", 3);
-    backend_->BindTexture(4, material.emissive);
-    backend_->SetUniformInt("uEmissive", 4);
-    // A2 normal map: bound on texture unit 23 (20..22 are the IBL irradiance/
-    // prefiltered/BRDF-LUT maps, 5..7 CSM shadows, 8..19 point shadows) and
-    // disabled by default so the Lit shader samples it only when the material
-    // carries one. Perturbation strength is authored per material.
-    backend_->BindTexture(23, material.normalMap.Valid() ? material.normalMap : white_);
-    backend_->SetUniformInt("uNormalMap", 23);
-    backend_->SetUniformInt("uHasNormalMap", material.normalMap.Valid() ? 1 : 0);
-    backend_->SetUniformFloat("uNormalScale", material.normalScale);
-    backend_->SetUniformInt("uReceiveShadow", material.receiveShadow ? 1 : 0);
-    // Diagnostic view (NEON_SHADOW_DEBUG=1: raw cascade shadow factor, 2:
-    // cascade index colours) replaces the shaded colour. Resolved once per
-    // frame: getenv in a per-draw path would show up in a profile.
-    if (shadowDebug_ < 0) {
-        const char* dbg = std::getenv("NEON_SHADOW_DEBUG");
-        shadowDebug_ = dbg ? atoi(dbg) : 0;
-    }
-    backend_->SetUniformInt("uShadowDebug", shadowDebug_);
-
-    if (material.lit) {
-        backend_->SetUniformMat4("uModel", model);
-        backend_->SetUniformMat4("uNormalMat", normalMat);
-        backend_->SetUniformFloat("uShininess", material.shininess);
-        // Selection / edge glow (no-op in shaders compiled without the uniforms,
-        // e.g. the unlit variant; the lit + skinned-lit programs carry them).
-        backend_->SetUniformVec3("uHighlightColor",
-                                 {material.highlightColor.r, material.highlightColor.g,
-                                  material.highlightColor.b});
-        backend_->SetUniformFloat("uHighlightStrength", material.highlightStrength);
-        // B1: the per-frame scene uniform block (sun/lights/fog/view/shadow/IBL)
-        // is identical across every draw in a frame -- upload it once per
-        // PROGRAM (uniform locations are per-program), so alternating shaders
-        // in the draw stream no longer re-upload the whole block per draw.
-        if (sceneUniformProgramStamps_.size() > 64) sceneUniformProgramStamps_.clear();
-        uint64_t& appliedStamp = sceneUniformProgramStamps_[shader.id];
-        if (appliedStamp != sceneUniformStamp_) {
-            appliedStamp = sceneUniformStamp_;
-            ApplySceneUniforms(shader);
-        }
-    }
-}
-
-void Renderer::ApplySceneUniforms(ShaderHandle shader) {
-    backend_->SetUniformVec3("uCamPos", sceneState_.CamPos());
-    // Monotonic clock for animated materials (water waves). Per-program upload
-    // (uniform locations are per-program); VK writes the shared UBO.
-    backend_->SetUniformFloat("uTime", skyTime_);
-    backend_->SetUniformVec3("uSunDir", sceneState_.SunDir());
-    const Color& sunColor = sceneState_.SunColor();
-    backend_->SetUniformVec3("uSunColor", {sunColor.r, sunColor.g, sunColor.b});
-    backend_->SetUniformFloat("uAmbient", sceneState_.Ambient());
-    const Color& ambientColor = sceneState_.AmbientColor();
-    backend_->SetUniformVec3("uAmbientColor",
-                             {ambientColor.r, ambientColor.g, ambientColor.b});
-    const Color& groundColor = sceneState_.AmbientGroundColor();
-    backend_->SetUniformVec3("uAmbientGroundColor",
-                             {groundColor.r, groundColor.g, groundColor.b});
-    backend_->SetUniformInt("uGammaCorrect", gammaCorrect_ ? 1 : 0);
-    backend_->SetUniformInt("uPointCount", sceneState_.PointCount());
-    for (int i = 0; i < sceneState_.PointCount(); ++i) {
-        std::string suffix = "[" + std::to_string(i) + "]";
-        backend_->SetUniformVec3(("uPointPos" + suffix).c_str(), sceneState_.PointPos()[i]);
-        const Color& pc = sceneState_.PointColor()[i];
-        backend_->SetUniformVec3(("uPointColor" + suffix).c_str(), {pc.r, pc.g, pc.b});
-        backend_->SetUniformFloat(("uPointRadius" + suffix).c_str(), sceneState_.PointRadius()[i]);
-    }
-    backend_->SetUniformInt("uSpotCount", sceneState_.SpotCount());
-    for (int i = 0; i < sceneState_.SpotCount(); ++i) {
-        std::string suffix = "[" + std::to_string(i) + "]";
-        backend_->SetUniformVec3(("uSpotPos" + suffix).c_str(), sceneState_.SpotPos()[i]);
-        backend_->SetUniformVec3(("uSpotDir" + suffix).c_str(), sceneState_.SpotDir()[i]);
-        const Color& sc = sceneState_.SpotColor()[i];
-        backend_->SetUniformVec3(("uSpotColor" + suffix).c_str(), {sc.r, sc.g, sc.b});
-        backend_->SetUniformFloat(("uSpotRadius" + suffix).c_str(), sceneState_.SpotRadius()[i]);
-        backend_->SetUniformFloat(("uSpotCosInner" + suffix).c_str(), sceneState_.SpotCosInner()[i]);
-        backend_->SetUniformFloat(("uSpotCosOuter" + suffix).c_str(), sceneState_.SpotCosOuter()[i]);
-    }
-    backend_->SetUniformVec3("uPlayerLightPos", sceneState_.PlayerLightPos());
-    const Color& plc = sceneState_.PlayerLightColor();
-    backend_->SetUniformVec3("uPlayerLightColor",
-                             {plc.r, plc.g, plc.b});
-    backend_->SetUniformFloat("uPlayerLightRadius", sceneState_.PlayerLightRadius());
-    backend_->SetUniformInt("uPlayerLightEnabled", sceneState_.PlayerLightEnabled() ? 1 : 0);
-    const Color& fogColor = sceneState_.FogColor();
-    backend_->SetUniformVec3("uFogColor", {fogColor.r, fogColor.g, fogColor.b});
-    backend_->SetUniformFloat("uFogStart", sceneState_.FogStart());
-    backend_->SetUniformFloat("uFogEnd", sceneState_.FogEnd());
-    backend_->SetUniformMat4("uViewMatrix", sceneState_.View());
-    {
-        float flatVP[3 * 16];
-        for (int i = 0; i < ShadowSystem::kShadowCascades; ++i)
-            std::memcpy(flatVP + i * 16, shadowSystem_.LightViewProj()[i].Data(),
-                        16 * sizeof(float));
-        backend_->SetUniformMat4Array("uLightVP", flatVP, ShadowSystem::kShadowCascades);
-    }
-    const float* splits = shadowSystem_.CascadeSplits();
-    backend_->SetUniformVec4("uCascadeSplits",
-                             {splits[1], splits[2], splits[3], splits[0]});
-    backend_->SetUniformVec2("uShadowTexel",
-                             {1.0f / static_cast<float>(shadowSystem_.ShadowSize()),
-                              1.0f / static_cast<float>(shadowSystem_.ShadowSize())});
-    {
-        const float* texelWorld = shadowSystem_.CascadeTexelWorld();
-        backend_->SetUniformVec3("uShadowTexelWorld",
-                                 {texelWorld[0], texelWorld[1], texelWorld[2]});
-    }
-    backend_->SetUniformFloat("uShadowSoftness", shadowSoftness_);
-    backend_->SetUniformFloat("uShadowNormalOffset", shadowNormalOffset_);
-    backend_->SetUniformInt("uShadowEnabled", shadowSystem_.CsmActive() ? 1 : 0);
-    const TextureHandle* shadowTex = shadowSystem_.ShadowDepthTex();
-    backend_->BindTexture(5, shadowTex[0]);
-    backend_->SetUniformInt("uShadowMap0", 5);
-    backend_->BindTexture(6, shadowTex[1]);
-    backend_->SetUniformInt("uShadowMap1", 6);
-    backend_->BindTexture(7, shadowTex[2]);
-    backend_->SetUniformInt("uShadowMap2", 7);
-
-    // Point-light cubemap shadows: 2 lights x 6 faces on texture units
-    // 8..19. When the pass is inactive the uniforms are set to valid units
-    // anyway (harmless: the shader never samples them), so inactive lights
-    // only leave their units unbound.
-    const int psLightCount =
-        shadowSystem_.PointShadowsActive()
-            ? std::min(sceneState_.PointCount(), ShadowSystem::kShadowPointLights)
-            : 0;
-    backend_->SetUniformInt("uPointShadowEnabled", shadowSystem_.PointShadowsActive() ? 1 : 0);
-    backend_->SetUniformInt("uPointShadowLightCount", psLightCount);
-    backend_->SetUniformVec2("uPointShadowTexel",
-                             {1.0f / static_cast<float>(ShadowSystem::kPointShadowSize),
-                              1.0f / static_cast<float>(ShadowSystem::kPointShadowSize)});
-    const TextureHandle* pointShadowTex = shadowSystem_.PointShadowDepthTex();
-    for (int li = 0; li < ShadowSystem::kShadowPointLights; ++li) {
-        for (int face = 0; face < 6; ++face) {
-            const int slot = 8 + li * 6 + face;
-            const std::string name = "uPointShadowMap" + std::to_string(li * 6 + face);
-            if (li < psLightCount) backend_->BindTexture(slot, pointShadowTex[li * 6 + face]);
-            backend_->SetUniformInt(name.c_str(), slot);
-        }
-    }
-
-    // IBL environment maps (texture units 20..22): irradiance, prefiltered
-    // specular, BRDF LUT. When no environment exists yet (IBL off, or
-    // recompute pending) the uniforms stay at their GLSL defaults
-    // (uIblStrength = 0) so the shader contributes no IBL term.
-    if (sceneState_.IblValid()) {
-        iblWasValid_ = true;
-        backend_->SetUniformFloat("uIblStrength", sceneState_.IblStrength());
-        backend_->SetUniformFloat("uRoughnessMin", ibl::kRoughnessMin);
-        backend_->BindTexture(20, sceneState_.IblIrradianceTex());
-        backend_->SetUniformInt("uIrradianceMap", 20);
-        backend_->BindTexture(21, sceneState_.IblPrefilteredTex());
-        backend_->SetUniformInt("uPrefilteredMap", 21);
-        backend_->BindTexture(22, sceneState_.IblBrdfLutTex());
-        backend_->SetUniformInt("uBrdfLUT", 22);
-    } else if (iblWasValid_) {
-        // The IBL set went invalid after having been uploaded (recompute
-        // failure / SceneState::Shutdown): zero the strength so the shader
-        // contributes no IBL term instead of sampling stale/destroyed handles.
-        backend_->SetUniformFloat("uIblStrength", 0.0f);
-        iblWasValid_ = false;
-    }
-    // A3 probe-field GI atlas (texture unit 24, after normalMap on 23 and IBL on
-    // 20..22): sampled by world position for indirect diffuse, blended into the
-    // IBL ambient. Disabled when no atlas is bound (invalid handle): the GLSL
-    // defaults (uLightProbeEnabled = 0, empty texture) make the term a no-op.
-    if (lightProbeAtlas_.Valid()) {
-        backend_->BindTexture(24, lightProbeAtlas_);
-        backend_->SetUniformInt("uLightProbeAtlas", 24);
-        backend_->SetUniformInt("uLightProbeEnabled", 1);
-        const math::Vec3 mn = lightProbeBounds_.min;
-        const math::Vec3 ex = lightProbeBounds_.max - lightProbeBounds_.min;
-        backend_->SetUniformVec3("uLightProbeMin", mn);
-        backend_->SetUniformVec3("uLightProbeExtent", ex);
-        backend_->SetUniformFloat("uLightProbeRes", static_cast<float>(lightProbeRes_));
-        backend_->SetUniformFloat("uLightProbeInvMax",
-                                  1.0f / (lightProbeMaxIrr_ > 0.0f ? lightProbeMaxIrr_ : 1.0f));
-    } else {
-        backend_->SetUniformInt("uLightProbeEnabled", 0);
-        backend_->BindTexture(24, white_);
-        backend_->SetUniformInt("uLightProbeAtlas", 24);
-    }
-}
-
-void Renderer::DrawLines(const LineVertex* vertices, uint32_t count, const math::Mat4& model) {
-    if (!vertices || count == 0) return;
-    Flush2D();
-    backend_->SetBlendMode(BlendMode::Alpha);
-    backend_->SetDepthTest(sceneState_.DepthAvailable(), false);
-    backend_->SetCullMode(CullMode::None);
-    backend_->UseShader(Program("lines"));
-    backend_->SetUniformMat4("uMVP", sceneState_.ViewProjection() * model);
-    backend_->DrawPrimitives(vertices, count, 28, nullptr, 0, PrimitiveTopology::Lines);
-}
-
-namespace {
-// Appends one camera-facing ribbon (points oldest-first) to the shared vertex /
-// index streams. `tailWidthScale` tapers the width towards the oldest point so
-// a trail dissolves into a point instead of ending in a blunt rectangle.
-void AppendRibbon(std::vector<Renderer::LineVertex>& verts, std::vector<uint16_t>& idx,
-                  const math::Vec3* points, uint32_t count, float width,
-                  float tailWidthScale, const Color& head, const Color& tail,
-                  const math::Vec3& eye) {
-    const uint16_t base = static_cast<uint16_t>(verts.size());
-    for (uint32_t i = 0; i < count; ++i) {
-        const math::Vec3 p = points[i];
-        math::Vec3 dir = (i + 1 < count) ? (points[i + 1] - p) : (p - points[i - 1]);
-        if (dir.LengthSq() < 1e-8f) dir = {0.0f, 0.0f, 1.0f};
-        dir = dir.Normalized();
-        // Perpendicular in the view plane: cross(segment, toEye).
-        math::Vec3 side = math::Cross(dir, eye - p);
-        if (side.LengthSq() < 1e-8f) side = math::Cross(dir, {0.0f, 1.0f, 0.0f});
-        // i = 0 is the oldest point (tail); fade + taper tail -> head.
-        const float t = static_cast<float>(i) / static_cast<float>(count - 1);
-        side = side.Normalized() * (width * 0.5f * math::Lerp(tailWidthScale, 1.0f, t));
-        const Color c{tail.r + (head.r - tail.r) * t, tail.g + (head.g - tail.g) * t,
-                      tail.b + (head.b - tail.b) * t, tail.a + (head.a - tail.a) * t};
-        verts.push_back({p - side, c});
-        verts.push_back({p + side, c});
-    }
-    for (uint32_t i = 0; i + 1 < count; ++i) {
-        const uint16_t a = static_cast<uint16_t>(base + i * 2);
-        const uint16_t b = static_cast<uint16_t>(base + i * 2 + 1);
-        const uint16_t c = static_cast<uint16_t>(base + (i + 1) * 2);
-        const uint16_t d = static_cast<uint16_t>(base + (i + 1) * 2 + 1);
-        idx.push_back(a); idx.push_back(c); idx.push_back(b);
-        idx.push_back(b); idx.push_back(c); idx.push_back(d);
-    }
-}
-} // namespace
-
-void Renderer::DrawTrail(const math::Vec3* points, uint32_t count, float width,
-                         const Color& head, const Color& tail, float tailWidthScale) {
-    TrailDraw d;
-    d.points = points;
-    d.count = count;
-    d.width = width;
-    d.tailWidthScale = tailWidthScale;
-    d.head = head;
-    d.tail = tail;
-    DrawTrails(&d, 1);
-}
-
-void Renderer::DrawTrails(const TrailDraw* draws, uint32_t drawCount) {
-    if (!backend_ || !draws || drawCount == 0) return;
-    const math::Vec3 eye = sceneState_.ActiveCamera().position;
-    trailVerts_.clear();
-    trailIndices_.clear();
-    bool any = false;
-    auto flush = [&]() {
-        if (trailIndices_.empty()) return;
-        Flush2D();
-        backend_->SetBlendMode(BlendMode::Additive);
-        backend_->SetDepthTest(sceneState_.DepthAvailable(), false);
-        backend_->SetCullMode(CullMode::None);
-        backend_->UseShader(Program("lines"));
-        backend_->SetUniformMat4("uMVP", sceneState_.ViewProjection());
-        backend_->DrawPrimitives(trailVerts_.data(), static_cast<uint32_t>(trailVerts_.size()),
-                                 28, trailIndices_.data(),
-                                 static_cast<uint32_t>(trailIndices_.size()),
-                                 PrimitiveTopology::Triangles);
-        ++stats_.drawCalls;
-        stats_.triangles += static_cast<uint32_t>(trailIndices_.size() / 3);
-        trailVerts_.clear();
-        trailIndices_.clear();
-    };
-    for (uint32_t i = 0; i < drawCount; ++i) {
-        const TrailDraw& d = draws[i];
-        if (d.points == nullptr || d.count < 2 || d.width <= 0.0f) continue;
-        // 16-bit indices: flush before the next ribbon would overflow.
-        if (trailVerts_.size() + static_cast<size_t>(d.count) * 2 > 65000) flush();
-        AppendRibbon(trailVerts_, trailIndices_, d.points, d.count, d.width, d.tailWidthScale,
-                     d.head, d.tail, eye);
-        any = true;
-    }
-    if (any) flush();
-}
-
-void Renderer::DrawBox(const math::AABB& box, const Color& color) {    math::Vec3 c[8] = {
-        {box.min.x, box.min.y, box.min.z}, {box.max.x, box.min.y, box.min.z},
-        {box.max.x, box.max.y, box.min.z}, {box.min.x, box.max.y, box.min.z},
-        {box.min.x, box.min.y, box.max.z}, {box.max.x, box.min.y, box.max.z},
-        {box.max.x, box.max.y, box.max.z}, {box.min.x, box.max.y, box.max.z}};
-    const uint8_t edges[12][2] = {
-        {0, 1}, {1, 2}, {2, 3}, {3, 0},
-        {4, 5}, {5, 6}, {6, 7}, {7, 4},
-        {0, 4}, {1, 5}, {2, 6}, {3, 7}};
-    LineVertex verts[24];
-    for (int i = 0; i < 12; ++i) {
-        verts[i * 2] = {c[edges[i][0]], color};
-        verts[i * 2 + 1] = {c[edges[i][1]], color};
-    }
-    DrawLines(verts, 24, math::Mat4::Identity());
-}
-
-void Renderer::DrawSphere(const math::Vec3& center, float radius, const Color& color, int segments) {
-    std::vector<LineVertex> verts;
-    auto ring = [&](const math::Vec3& axisA, const math::Vec3& axisB) {
-        for (int i = 0; i < segments; ++i) {
-            float a0 = static_cast<float>(i) / segments * math::kTwoPi;
-            float a1 = static_cast<float>(i + 1) / segments * math::kTwoPi;
-            math::Vec3 p0 = center + (axisA * std::cos(a0) + axisB * std::sin(a0)) * radius;
-            math::Vec3 p1 = center + (axisA * std::cos(a1) + axisB * std::sin(a1)) * radius;
-            verts.push_back({p0, color});
-            verts.push_back({p1, color});
-        }
-    };
-    ring({1, 0, 0}, {0, 1, 0});
-    ring({1, 0, 0}, {0, 0, 1});
-    ring({0, 1, 0}, {0, 0, 1});
-    DrawLines(verts.data(), static_cast<uint32_t>(verts.size()), math::Mat4::Identity());
-}
-
 void Renderer::DestroyMesh(const MeshHandle& handle) {
     if (backend_ && handle.Valid()) backend_->DestroyMesh(handle);
 }
@@ -1840,46 +1444,6 @@ Shader Renderer::CreateUnlitFragmentShader(const std::string& fragmentSource,
     return CreateShader(kUnlitVertexShader, fragmentSource.c_str(), name.c_str());
 }
 
-void Renderer::DrawQuad(const math::Vec2& pos, const math::Vec2& size, const Color& color,
-                        TextureHandle texture, const math::Vec2& uv0, const math::Vec2& uv1,
-                        BlendMode blend) {
-    draw2d_.DrawQuad(pos, size, color, texture, uv0, uv1, blend);
-}
-
-void Renderer::DrawRect(const math::Vec2& pos, const math::Vec2& size, const Color& color) {
-    draw2d_.DrawRect(pos, size, color);
-}
-
-void Renderer::DrawRectOutline(const math::Rect2& rect, float thickness, const Color& color) {
-    draw2d_.DrawRectOutline(rect, thickness, color);
-}
-
-void Renderer::DrawTriangle2D(const math::Vec2& a, const math::Vec2& b, const math::Vec2& c,
-                              const Color& color) {
-    draw2d_.DrawTriangle2D(a, b, c, color);
-}
-
-void Renderer::DrawTriangle2DColored(const math::Vec2& a, const math::Vec2& b,
-                                     const math::Vec2& c, const Color& ca, const Color& cb,
-                                     const Color& cc) {
-    draw2d_.DrawTriangle2DColored(a, b, c, ca, cb, cc);
-}
-
-void Renderer::DrawText(const Font& font, const std::string& text, const math::Vec2& pos,
-                        float size, const Color& color, bool centerX, bool centerY) {
-    draw2d_.DrawText(font, text, pos, size, color, centerX, centerY);
-}
-
-void Renderer::DrawBillboard(const math::Vec3& worldPos, float size, const Color& color,
-                             TextureHandle texture, BlendMode blend) {
-    draw2d_.DrawBillboard(worldPos, size, color, texture, blend, sceneState_.ActiveCamera(),
-                          sceneState_.ViewProjection());
-}
-
-math::Vec2 Renderer::ScreenToUI(const math::Vec2& screenPixels) const {
-    return draw2d_.ScreenToUI(screenPixels);
-}
-
 bool Renderer::CaptureFrame(std::vector<uint8_t>& out) {
     if (!backend_) return false;
     // The scene lives in the HDR target at this point; composite it (bloom +
@@ -1890,23 +1454,6 @@ bool Renderer::CaptureFrame(std::vector<uint8_t>& out) {
     out.resize(static_cast<size_t>(screenW_) * screenH_ * 4);
     backend_->CaptureFrame(screenW_, screenH_, out.data());
     return true;
-}
-
-math::Vec2 Renderer::ToScreen(const math::Vec2& design) const {
-    return draw2d_.ToScreen(design);
-}
-
-void Renderer::Set2DViewport(float x, float y, float w, float h, float zoom,
-                             const math::Vec2& pan, float aspect) {
-    draw2d_.Set2DViewport(x, y, w, h, zoom, pan, aspect);
-}
-
-void Renderer::Reset2DViewport() {
-    draw2d_.Reset2DViewport();
-}
-
-void Renderer::Set2DViewportPixels(float x, float y) {
-    draw2d_.Set2DViewportPixels(x, y);
 }
 
 void Renderer::SetSceneViewport(float x, float y, float w, float h) {
@@ -2262,6 +1809,7 @@ PostGraph::FrameParams Renderer::MakePostParams(bool chains) const {
 }
 
 void Renderer::CompositeSceneToBackbuffer() {
+    core::ScopedTimer compositeTimer("post.composite");
     if (!hdrEnabled_ || !hdrRT_.Valid()) {
         Flush2D();
         return;
@@ -2279,7 +1827,10 @@ void Renderer::CompositeSceneToBackbuffer() {
     // one FrameGraph (postGraph_): each chain executes only when its enabled
     // flag is on, and the composite pass samples the finals in-graph and draws
     // the result to the backbuffer.
-    postGraph_.Execute(*backend_, MakePostParams(true));
+    {
+        core::ScopedTimer graphTimer("post.graph");
+        postGraph_.Execute(*backend_, MakePostParams(true));
+    }
     Flush2D();
 }
 

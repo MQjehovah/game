@@ -1,0 +1,189 @@
+# 引擎优化基线与阶段记录
+
+> 范围：整个 NeonEngine（engine + editor + game 运行时），按“先立基线 → 运行时性能 → 结构 → 构建效率”分阶段推进。
+> 本文件记录每一阶段的测量方式、改动与回归结果；待办项仍以 `docs/TODO.md` 为准。
+
+---
+
+## 测量方式
+
+```bat
+:: 单测（当前 869 个）
+build-msvc\Release\neon_tests.exe
+
+:: 编辑器内 Play + 每 60 帧统计 + 退出时 Profiler 分解
+build-msvc\Release\neon_editor.exe --project projects\rv --play --bench --frames 180 --log-level info
+build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frames 180 --log-level info
+```
+
+`--bench` 退出时会额外输出 `BENCH-PROFILE`（最近一帧的 `runtime.* / draw.*` 分阶段耗时）。
+`draw.terrainUpd` 为地形流式更新（切块生成/上传），`draw.terrain` 为地形提交，
+`draw.main` 为主绘制循环（含逐项视锥剔除），`draw.batch` 为原批量预剔除阶段。
+
+---
+
+## 阶段 0：基线（2026-12-20）
+
+| 项目 | 结果 |
+| --- | --- |
+| 单测 | 869 / 869 通过 |
+| FPS Demo（editor Play，180–240 帧） | avg 6.15 ms，max 27.8–30.0 ms；主要受 GPU/编辑器合成限制，运行时自身 < 0.2 ms |
+| Nomad Caravan / RV（editor Play，180 帧） | avg 71.8–88.1 ms，max 128–152 ms |
+| RV 稳态单帧分解（优化前） | total 65.2–71.5 ms；`runtime.tick` 3.0–5.1；`runtime.scripts` 2.5–4.3；`runtime.draw` 59–67.5 |
+| RV 内部分解 | `draw.terrainUpd` **47.8 ms**；`draw.batch` **4.2 ms**；`draw.setup` 2.5 ms；`draw.main` 2.6 ms；`draw.terrain` 0.25 ms |
+
+结论：RV 的主要瓶颈不是渲染提交，而是每帧同步重建 6 个地形块；其次是每帧重建批量物品 BVH 并对同一批物品重复解析/LOD 选择。
+
+---
+
+## 阶段 1：运行时热路径（已完成本批）
+
+### 1.1 地形块生成：网格化采样 + 共享高度/群系权重
+
+位置：
+- `engine/include/neon/world/terrain_world.hpp`
+- `engine/src/world/terrain_world.cpp`
+- `engine/src/world/terrain_chunk.cpp`
+
+改动：
+- 新增 `TerrainWorld::HeightAndWeights(x, z, outWeights)`：一次气候/群系噪声同时返回高度和权重。
+- `BuildTerrainChunkData` 在块外扩 1 格的 halo 网格上统一采样（`(cells+3)^2` 个点），
+  顶点法线用网格中心差分求取，不再对每个顶点调用 `Normal()`（原先隐含 4 次额外 `Height()`）。
+- 顶点 tint 直接复用同一次采样得到的群系权重，去掉逐顶点第二次 `Weights()`。
+- 预分配 `indices` 容量；`TerrainStreamer::Update` 跨块复用 CPU 数据/顶点临时缓冲。
+
+等价性：
+- 顶点 `position.y` 仍等于 `world.Height(x, z)`（相邻块边的 1e-3 对齐测试保持）。
+- 法线改为 1 格中心差分（原先 0.5 m）；法线长度与光照方向一致。已通过截图检查与
+  `TerrainChunkMeshMatchesHeightAndHasSkirt` / `TerrainChunkAdjacentEdgesMatch`。
+
+### 1.2 批量预剔除：移除每帧 BVH，改为内联 AABB 测试
+
+位置：
+- `engine/src/scene/systems/draw_system.cpp`
+- `engine/include/neon/scene/systems/draw_system.hpp`
+
+改动：
+- 删除每帧 `drawBvh_.Insert(...)` + `QueryFrustum(...)` 预扫描（该扫描还会对每个可批量物品
+  先 `ResolveOrSkip` + `SelectLodMesh` 一次，主循环再重复一次）。
+- 主循环在批量分支内直接对物品 AABB 做与 `Renderer::DrawMesh` 相同的视锥测试；
+  不可见时仍调用 `RecordShadowCaster` 保持 CSM 剔除集合不随镜头旋转跳变。
+- 移除不再使用的 `drawBvh_ / bvhVisible_` 成员与头文件依赖。
+
+### 1.3 排序与临时缓冲
+
+- 两处 `std::stable_sort` 改为 `std::sort` + 显式索引 tie-break（等价稳定顺序，避免每帧分配 merge buffer）。
+- 地形块构建临时数据跨块复用。
+
+### 1.4 可观测性
+
+- `DrawSystem::Draw` 内置 8 个分阶段计时（`draw.setup/terrainUpd/terrain/build/sort/shadow/batch/main/veg/2d`）。
+- 编辑器 `--bench` 退出时输出 `BENCH-PROFILE`，无需附加采样 profiler 即可定位回归。
+
+### 阶段 1 结果
+
+| 指标 | 优化前 | 优化后 |
+| --- | --- | --- |
+| RV avgMs（180 帧，3 次运行） | 71.8–88.1 ms | **20.4–24.6 ms** |
+| RV 稳态单帧 total | 65.2–71.5 ms | **13.6–14.5 ms** |
+| `draw.terrainUpd` | 47.8 ms | **0.06–0.08 ms** |
+| `draw.batch` | 4.2 ms | **0 ms**（并入 `draw.main` 内联测试） |
+| `runtime.draw` | 59–67.5 ms | **9.1–10.4 ms** |
+| FPS Demo avgMs | 6.15 ms | 6.18 ms（无回退，GPU 边界） |
+| 单测 | 869 / 869 | 869 / 869 |
+
+说明：RV 的 avg 仍包含开场逐块流式加载的尖峰；稳态帧已进入 ~70–100 FPS 区间。
+地形块构建预算、LOD 规则、剔除可见集合均未改变。
+
+---
+
+## 阶段 2：渲染管线、架构与游戏性（本轮已做的部分）
+
+### 2.1 阴影管线：逐级联裁剪 + 深度路径跳过排序
+
+位置：`engine/src/gfx/shadow_system.cpp`、`engine/include/neon/gfx/shadow_system.hpp`
+
+- `CasterKey` 保存每 caster 的世界 AABB；每个级联用 `Frustum::FromViewProjection(lightViewProj_[i])`
+  做一次轻量 AABB 测试，只提交真正落在该级联光锥里的 caster。
+  （蒙皮 casters 保留保守提交，避免骨骼把肢体带出静止 AABB 后丢影子。）
+- 深度贴图路径（现代 GL）逐 texel 取最近表面，提交顺序无关，直接跳过
+  “extent 分桶 + 光空间排序”的每级联排序；无深度回退路径仍保留原 painter 顺序。
+- 结果：RV `draw.setup`（SetCamera 内含 CSM pass）从 2.5–3.7 ms 降到 **~1.0–1.9 ms**，
+  180 帧 avg 从 20.4–24.6 ms 进一步降到 **14.6 ms**（本轮单次运行），稳态 **~8.4 ms**。
+- 附带：`BuildCasterKeys` 每个模型只做一次 `TransformAABB`（原为 4 次）；阴影 dump 的
+  `getenv` 提升为静态缓存；`post.composite / post.graph` 加入 Profiler 分解
+  （RV 实测 CPU 提交仅 ~0.03 ms，主要耗时仍在 GPU/呈现）。
+
+### 2.2b 绘制主循环小项
+
+- `DrawSystem::Draw` 在 `hiddenEntities` / `entityHighlights` 为空时跳过逐 item 的红黑树
+  查找（RV 场景两表常态为空，每帧省约 2×1400 次 map/set 查找）。
+- `DrawSystem::Build` 的 `drawKeys_` 改为**增量维护**：只有确实有 draw item 死亡时才重建
+  hash 索引，新增 item 在 append 点插入 key；稳态不再每帧 clear + 重新插入 ~1400 个
+  `unordered_set` 节点（RV `draw.build` 约 0.8 → 0.5–0.8 ms，且无每帧节点分配）。
+- `ScriptRuntime::Tick` 复用同一 `args` vector，并给每个 `ScriptInst` 缓存实体 handle
+  table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
+- `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
+
+### 2.2c 本轮新增（继续优化）
+
+- `drawKeys_` 增量维护 + 脚本参数缓冲复用（见上）。
+- RV 最新 180 帧 bench：avg **14.4 ms**、稳态单帧 **8.0–9.0 ms**；
+  `draw.build` 约 0.5–0.8 ms，`runtime.scripts` 约 1.6 ms；单测 869/869。
+
+### 2.2 渲染提交与代码结构
+
+- `Renderer::RecordShadowCasters(caster, material)`：合并三处重复的 CSM/SSAO caster
+  记录逻辑（`DrawMesh / DrawSkinnedMesh / DrawMeshInstanced`），并保留
+  “先记录 caster、再做主相机视锥剔除”的语义。
+- 新增 `engine/src/gfx/renderer_overlay.cpp`：把 2D 立即模式转发、文字/billboard、
+  视口映射、调试线框与拖尾（trail）从 2800 行的 `renderer.cpp` 拆出；
+  renderer 仍是同一 facade/同一私有状态，纯机械拆分，无行为变化。
+- 新增 `engine/src/gfx/renderer_material.cpp`：把 `ApplyMaterial` / `ApplySceneUniforms`
+  （逐 draw 材质与场景 uniform 绑定）从 `renderer.cpp` 拆出，renderer.cpp 只保留
+  pass 编排、RT 生命周期与后处理入口。
+- `DrawMeshInstanced` 的前到后排序改用 `std::sort`（等距实例可互换，省去稳定排序缓冲）。
+
+### 2.3 FPS 游戏性（`projects/fps/assets/scripts/game.lua`）
+
+- **跳跃手感**：增加 0.12s 跳跃缓冲、0.10s coyote time、松键提前截断上升速度
+  （可变跳高）；不再依赖按住空格连跳。
+- **拾取物**：4.8m 内磁吸靠近玩家；击杀掉落改为“按当前血量/备弹缺口加权”
+  （低血量优先医疗、低备弹优先弹药），避免满状态掉落废拾取。
+- **霰弹枪命中反馈**：多弹丸伤害逐弹立即结算，但命中音效、粒子、伤害飘字
+  合并为一次触发（显示总伤害），不再一发 8 个重叠加成音和 8 个飘字。
+- **开镜 / 冲刺 FOV**：`cameraFov` GameVar 接入 FPS 相机；开镜平滑收窄
+  （步枪 50°、狙击 38°），冲刺平滑拉到 74°，默认 65°。
+- **波次节奏**：清空当前已出场敌人后立即结算 `WAVE CLEAR +100×N`（世界飘字 + 分数），
+  并把下一波等待压缩到最多 3 秒，不再让玩家清场后干等原始 16–56 秒间隔。
+- **动画同步快路径**：`DrawSystem::Build` 在 `AnimationSystem` 没有任何状态时跳过
+  逐 draw 的 `SceneAnimOverride` 同步（避免无效 hash 查找）。
+- **视觉反馈与画面**：敌人出生加入余烬粒子 + 闪光预警（重甲/Boss 更明显）；
+  爆头伤害飘字走暴击色；拾取医疗/弹药弹出 `+25 HP` / `+AMMO`；新增 `cameraRoll`
+  相机横移倾角（冲刺/横移时最大 ±1.2°，开镜抑制）；第一人称补光从冷蓝改为暖中性，
+  与场景和战术 UI 色温一致。
+
+### 2.4 后续架构项（待排期）
+
+优先级沿用 `docs/TODO.md`：
+1. `C4 Renderer 拆分 + render graph` 的剩余部分：pass 描述与 RT 生命周期自动化（caster helper 已先抽）。
+2. `C9 UI 四轨收敛`：文档 UI / 立即模式 / 控件树共享文本测量与主题来源。
+3. `C7 脚本绑定注册表驱动`：减少 Lua/JS/反射三处重复的 native 声明。
+4. `C5 字符串 key 句柄化`：从 GameVars / 冷却表等热路径开始。
+5. `C8 线程基建收口`：parallel / async_loader / log 共用任务图。
+
+验收方式：每项先给出 profile/规模指标，再改结构；保持 869 个单测与 FPS/RV 两个 bench 不回退。
+
+---
+
+## 阶段 3：构建与工程效率（本批已开始）
+
+已完成：
+- `neon_editor_common`、`neon_editor_lib`、`neon_tests` 接入已有 `NEON_LAYER_PCH`
+  （仅标准库头，不改编译选项/语义），减少编辑器与测试的重复解析。
+- 引擎/编辑器/测试目标维持按层拆分（`neon_core → neon_gfx → neon_scene → neon_engine` facade）。
+
+后续：
+- 将 `CMakeLists.txt` 按模块拆为 `add_subdirectory`（C12），保持现有 target 名称与链接关系不变。
+- 增量构建基线：记录全量与单文件改动后的构建时长（MSVC Release）。
+- CI 增加 MinGW + sanitizer 任务与 `--bench` 阈值的软门禁（D5）。

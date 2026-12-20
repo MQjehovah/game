@@ -15,43 +15,303 @@
       {
         "type": "panel",
         "name": "MainMenu",
-        "rect": [390, 130, 500, 460],
-        "color": [0.04, 0.07, 0.12, 0.96],
-        "border": [0.35, 0.55, 0.85, 0.9],
+        "rect": [0, 0, 1280, 720],
+        "left": 0,
+        "top": 0,
+        "width": "100%",
+        "height": "100%",
+        "color": [0, 0, 0, 0],
+        "border": [0, 0, 0, 0],
         "fill": 0,
         "fontSize": 16,
         "clip": true,
         "visible": true,
         "children": [
-          { "type": "label", "name": "Title", "rect": [0, 40, 500, 68], "color": [0.30, 0.85, 1, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 46, "text": "NEON OPS", "clip": true, "visible": true },
-          { "type": "label", "name": "Subtitle", "rect": [0, 118, 500, 34], "color": [0.72, 0.82, 0.95, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 17, "text": "A production-scale FPS sample", "clip": true, "visible": true },
-          { "type": "button", "name": "Start", "rect": [140, 190, 220, 54], "color": [0.12, 0.48, 0.30, 1], "border": [0.45, 0.95, 0.65, 0.9], "fill": 0, "fontSize": 22, "text": "START MISSION", "clip": true, "visible": true },
-          { "type": "button", "name": "OptionsBtn", "rect": [140, 258, 220, 44], "color": [0.12, 0.20, 0.32, 1], "border": [0.45, 0.65, 0.9, 0.8], "fill": 0, "fontSize": 18, "text": "OPTIONS", "clip": true, "visible": true },
-          { "type": "label", "name": "Hint", "rect": [0, 372, 500, 30], "color": [0.65, 0.72, 0.82, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 15, "text": "ESC to quit", "clip": true, "visible": true }
+          {
+            "type": "panel",
+            "name": "TopBar",
+            "rect": [0, 0, 1280, 68],
+            "left": 0,
+            "top": 0,
+            "width": "100%",
+            "height": 68,
+            "color": [0.063, 0.067, 0.051, 0.92],
+            "border": [0.91, 0.902, 0.867, 0.14],
+            "fill": 0,
+            "fontSize": 16,
+            "clip": true,
+            "visible": true,
+            "children": [
+              { "type": "panel", "name": "LogoMark", "rect": [40, 30, 8, 8], "left": 40, "top": 30, "width": 8, "height": 8, "color": [0.812, 0.773, 0.588, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 16, "clip": true, "visible": true },
+              { "type": "label", "name": "LogoText", "rect": [58, 21, 120, 24], "left": 58, "top": 21, "width": "auto", "height": "auto", "color": [0.949, 0.941, 0.902, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 20, "text": "NEONOPS", "clip": true, "visible": true },
+              { "type": "label", "name": "LogoSub", "rect": [58, 45, 220, 14], "left": 58, "top": 45, "width": "auto", "height": "auto", "color": [0.812, 0.773, 0.588, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "TACTICAL RESPONSE UNIT // 0.3.0", "clip": true, "visible": true },
+
+              { "type": "label", "name": "NavMission", "rect": [520, 27, 84, 18], "left": 520, "top": 27, "width": "auto", "height": "auto", "color": [0.949, 0.941, 0.902, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 12, "text": "MISSION", "clip": true, "visible": true },
+              { "type": "panel", "name": "NavActive", "rect": [520, 49, 58, 2], "left": 520, "top": 49, "width": 58, "height": 2, "color": [0.812, 0.773, 0.588, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 16, "clip": true, "visible": true },
+              { "type": "label", "name": "NavArmory", "rect": [620, 27, 76, 18], "left": 620, "top": 27, "width": "auto", "height": "auto", "color": [0.580, 0.584, 0.525, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 12, "text": "ARMORY", "clip": true, "visible": true },
+              { "type": "label", "name": "NavIntel", "rect": [714, 27, 60, 18], "left": 714, "top": 27, "width": "auto", "height": "auto", "color": [0.580, 0.584, 0.525, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 12, "text": "INTEL", "clip": true, "visible": true },
+              { "type": "label", "name": "NavSettings", "rect": [792, 27, 86, 18], "left": 792, "top": 27, "width": "auto", "height": "auto", "color": [0.580, 0.584, 0.525, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 12, "text": "SETTINGS", "clip": true, "visible": true },
+
+              { "type": "label", "name": "TopStatus", "rect": [1100, 19, 140, 14], "right": 40, "top": 19, "width": "auto", "height": "auto", "color": [0.812, 0.773, 0.588, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "LOCAL SESSION // 01", "clip": true, "visible": true },
+              { "type": "label", "name": "TopHint", "rect": [1100, 37, 140, 14], "right": 40, "top": 37, "width": "auto", "height": "auto", "color": [0.580, 0.584, 0.525, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "BUILD STABLE // OFFLINE", "clip": true, "visible": true }
+            ]
+          },
+
+          { "type": "label", "name": "Eyebrow", "rect": [40, 94, 360, 14], "left": 40, "top": 94, "width": "auto", "height": "auto", "color": [0.812, 0.773, 0.588, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "— MULTIPLAYER / OPERATIONS", "clip": true, "visible": true },
+          { "type": "label", "name": "Title", "rect": [40, 112, 600, 56], "left": 40, "top": 112, "width": "auto", "height": "auto", "color": [0.949, 0.941, 0.902, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 44, "text": "COMBAT OPERATIONS", "clip": true, "visible": true },
+          { "type": "label", "name": "Subtitle", "rect": [40, 174, 600, 16], "left": 40, "top": 174, "width": "auto", "height": "auto", "color": [0.580, 0.584, 0.525, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 11, "text": "SELECT A DEPLOYMENT PROFILE // LOCAL HOST", "clip": true, "visible": true },
+          { "type": "panel", "name": "HeaderRule", "rect": [40, 200, 728, 1], "left": 40, "top": 200, "width": 728, "height": 1, "color": [0.91, 0.902, 0.867, 0.14], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 16, "clip": true, "visible": true },
+
+          {
+            "type": "panel",
+            "name": "CampaignCard",
+            "rect": [40, 216, 728, 136],
+            "left": 40,
+            "top": 216,
+            "width": 728,
+            "height": 136,
+            "color": [0.200, 0.200, 0.145, 0.94],
+            "border": [0.812, 0.773, 0.588, 0.50],
+            "fill": 0,
+            "fontSize": 16,
+            "clip": true,
+            "visible": true,
+            "children": [
+              { "type": "panel", "name": "CampaignAccent", "rect": [0, 0, 3, 136], "left": 0, "top": 0, "width": 3, "height": 136, "color": [0.812, 0.773, 0.588, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 16, "clip": true, "visible": true },
+              { "type": "label", "name": "CampaignIndex", "rect": [22, 13, 200, 14], "left": 22, "top": 13, "width": "auto", "height": "auto", "color": [0.812, 0.773, 0.588, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "01 / CAMPAIGN", "clip": true, "visible": true },
+              { "type": "label", "name": "CampaignName", "rect": [22, 31, 480, 36], "left": 22, "top": 31, "width": "auto", "height": "auto", "color": [0.949, 0.941, 0.902, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 28, "text": "PERIMETER BREACH", "clip": true, "visible": true },
+              { "type": "label", "name": "CampaignMeta", "rect": [22, 74, 480, 14], "left": 22, "top": 74, "width": "auto", "height": "auto", "color": [0.725, 0.722, 0.671, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 11, "text": "3 LINKED OPERATIONS // WAVE DEFENSE // SOLO", "clip": true, "visible": true },
+              { "type": "label", "name": "CampaignDesc", "rect": [22, 96, 480, 16], "left": 22, "top": 96, "width": "auto", "height": "auto", "color": [0.580, 0.584, 0.525, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 12, "text": "Deploy to the perimeter and hold the line.", "clip": true, "visible": true },
+              { "type": "label", "name": "CampaignTime", "rect": [22, 116, 240, 12], "left": 22, "top": 116, "width": "auto", "height": "auto", "color": [0.580, 0.584, 0.525, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "EST. 12 MIN // THREAT: ELEVATED", "clip": true, "visible": true },
+              { "type": "button", "name": "Start", "rect": [540, 40, 168, 56], "left": 540, "top": 40, "width": 168, "height": 56, "color": [0.290, 0.290, 0.200, 1], "border": [0.812, 0.773, 0.588, 0.95], "fill": 0, "fontSize": 18, "text": "DEPLOY", "clip": true, "visible": true }
+            ]
+          },
+
+          {
+            "type": "panel",
+            "name": "SystemCard",
+            "rect": [40, 368, 728, 112],
+            "left": 40,
+            "top": 368,
+            "width": 728,
+            "height": 112,
+            "color": [0.114, 0.118, 0.086, 0.88],
+            "border": [0.91, 0.902, 0.867, 0.14],
+            "fill": 0,
+            "fontSize": 16,
+            "clip": true,
+            "visible": true,
+            "children": [
+              { "type": "label", "name": "SystemIndex", "rect": [22, 13, 200, 14], "left": 22, "top": 13, "width": "auto", "height": "auto", "color": [0.812, 0.773, 0.588, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "02 / SYSTEM", "clip": true, "visible": true },
+              { "type": "label", "name": "SystemName", "rect": [22, 31, 400, 30], "left": 22, "top": 31, "width": "auto", "height": "auto", "color": [0.949, 0.941, 0.902, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 26, "text": "SETTINGS", "clip": true, "visible": true },
+              { "type": "label", "name": "SystemMeta", "rect": [22, 70, 460, 14], "left": 22, "top": 70, "width": "auto", "height": "auto", "color": [0.725, 0.722, 0.671, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 11, "text": "INPUT // AUDIO // PERSISTENCE", "clip": true, "visible": true },
+              { "type": "button", "name": "OptionsBtn", "rect": [540, 30, 168, 52], "left": 540, "top": 30, "width": 168, "height": 52, "color": [0.153, 0.157, 0.118, 1], "border": [0.91, 0.902, 0.867, 0.30], "fill": 0, "fontSize": 16, "text": "CONFIGURE", "clip": true, "visible": true }
+            ]
+          },
+
+          {
+            "type": "panel",
+            "name": "FieldManual",
+            "rect": [40, 496, 728, 150],
+            "left": 40,
+            "top": 496,
+            "width": 728,
+            "height": 150,
+            "color": [0.086, 0.090, 0.063, 0.82],
+            "border": [0.91, 0.902, 0.867, 0.14],
+            "fill": 0,
+            "fontSize": 16,
+            "clip": true,
+            "visible": true,
+            "children": [
+              { "type": "label", "name": "ManualTitle", "rect": [20, 14, 240, 14], "left": 20, "top": 14, "width": "auto", "height": "auto", "color": [0.812, 0.773, 0.588, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "FIELD MANUAL", "clip": true, "visible": true },
+              { "type": "panel", "name": "ManualRule", "rect": [20, 36, 688, 1], "left": 20, "top": 36, "width": 688, "height": 1, "color": [0.91, 0.902, 0.867, 0.14], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 16, "clip": true, "visible": true },
+              { "type": "label", "name": "MoveTag", "rect": [20, 52, 200, 12], "left": 20, "top": 52, "width": "auto", "height": "auto", "color": [0.812, 0.773, 0.588, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "MOVEMENT", "clip": true, "visible": true },
+              { "type": "label", "name": "MoveKeys", "rect": [20, 70, 200, 16], "left": 20, "top": 70, "width": "auto", "height": "auto", "color": [0.949, 0.941, 0.902, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 12, "text": "WASD / SHIFT / SPACE", "clip": true, "visible": true },
+              { "type": "label", "name": "CombatTag", "rect": [242, 52, 220, 12], "left": 242, "top": 52, "width": "auto", "height": "auto", "color": [0.812, 0.773, 0.588, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "COMBAT", "clip": true, "visible": true },
+              { "type": "label", "name": "CombatKeys", "rect": [242, 70, 260, 16], "left": 242, "top": 70, "width": "auto", "height": "auto", "color": [0.949, 0.941, 0.902, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 12, "text": "LMB FIRE / RMB AIM / R RELOAD", "clip": true, "visible": true },
+              { "type": "label", "name": "SystemTag", "rect": [486, 52, 220, 12], "left": 486, "top": 52, "width": "auto", "height": "auto", "color": [0.812, 0.773, 0.588, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "SYSTEM", "clip": true, "visible": true },
+              { "type": "label", "name": "SystemKeys", "rect": [486, 70, 222, 16], "left": 486, "top": 70, "width": "auto", "height": "auto", "color": [0.949, 0.941, 0.902, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 12, "text": "P PAUSE / ESC QUIT", "clip": true, "visible": true },
+              { "type": "panel", "name": "ManualRule2", "rect": [20, 104, 688, 1], "left": 20, "top": 104, "width": 688, "height": 1, "color": [0.91, 0.902, 0.867, 0.14], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 16, "clip": true, "visible": true },
+              { "type": "label", "name": "ManualNote", "rect": [20, 118, 688, 14], "left": 20, "top": 118, "width": "auto", "height": "auto", "color": [0.580, 0.584, 0.525, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "MISSION DATA PERSISTS TO SAVE.JSON // NO NETWORK REQUIRED", "clip": true, "visible": true }
+            ]
+          },
+
+          {
+            "type": "panel",
+            "name": "LoadoutCard",
+            "rect": [800, 96, 440, 252],
+            "left": 800,
+            "top": 96,
+            "width": 440,
+            "height": 252,
+            "color": [0.114, 0.118, 0.086, 0.88],
+            "border": [0.91, 0.902, 0.867, 0.14],
+            "fill": 0,
+            "fontSize": 16,
+            "clip": true,
+            "visible": true,
+            "children": [
+              { "type": "panel", "name": "LoadoutTop", "rect": [0, 0, 440, 2], "left": 0, "top": 0, "width": 440, "height": 2, "color": [0.812, 0.773, 0.588, 0.85], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 16, "clip": true, "visible": true },
+              { "type": "label", "name": "LoadoutHeader", "rect": [20, 16, 300, 14], "left": 20, "top": 16, "width": "auto", "height": "auto", "color": [0.812, 0.773, 0.588, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "— CURRENT LOADOUT / PRIMARY", "clip": true, "visible": true },
+              { "type": "label", "name": "MenuLoadoutName", "rect": [20, 34, 400, 40], "left": 20, "top": 34, "width": "auto", "height": "auto", "color": [0.949, 0.941, 0.902, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 30, "text": "ASSAULT RIFLE", "clip": true, "visible": true },
+              { "type": "label", "name": "MenuLoadoutRole", "rect": [20, 76, 400, 14], "left": 20, "top": 76, "width": "auto", "height": "auto", "color": [0.812, 0.773, 0.588, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 11, "text": "BALANCED AUTOMATIC", "clip": true, "visible": true },
+              { "type": "panel", "name": "LoadoutRule", "rect": [20, 100, 400, 1], "left": 20, "top": 100, "width": 400, "height": 1, "color": [0.91, 0.902, 0.867, 0.14], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 16, "clip": true, "visible": true },
+              { "type": "label", "name": "MenuLoadoutSpec", "rect": [20, 112, 400, 14], "left": 20, "top": 112, "width": "auto", "height": "auto", "color": [0.725, 0.722, 0.671, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 11, "text": "5.56MM // AUTO // 30 RND", "clip": true, "visible": true },
+
+              { "type": "label", "name": "DamageTag", "rect": [20, 142, 120, 12], "left": 20, "top": 142, "width": "auto", "height": "auto", "color": [0.580, 0.584, 0.525, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "DAMAGE", "clip": true, "visible": true },
+              { "type": "label", "name": "MenuStatDamage", "rect": [340, 132, 80, 28], "right": 20, "top": 132, "width": "auto", "height": "auto", "color": [0.949, 0.941, 0.902, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 22, "text": "24", "clip": true, "visible": true },
+              { "type": "label", "name": "MagTag", "rect": [20, 174, 120, 12], "left": 20, "top": 174, "width": "auto", "height": "auto", "color": [0.580, 0.584, 0.525, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "MAGAZINE", "clip": true, "visible": true },
+              { "type": "label", "name": "MenuStatMag", "rect": [340, 164, 80, 28], "right": 20, "top": 164, "width": "auto", "height": "auto", "color": [0.949, 0.941, 0.902, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 22, "text": "30", "clip": true, "visible": true },
+              { "type": "label", "name": "RangeTag", "rect": [20, 206, 120, 12], "left": 20, "top": 206, "width": "auto", "height": "auto", "color": [0.580, 0.584, 0.525, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "RANGE", "clip": true, "visible": true },
+              { "type": "label", "name": "MenuStatRange", "rect": [320, 196, 100, 28], "right": 20, "top": 196, "width": "auto", "height": "auto", "color": [0.949, 0.941, 0.902, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 22, "text": "140 M", "clip": true, "visible": true },
+
+              { "type": "label", "name": "LoadoutFooter", "rect": [20, 232, 400, 12], "left": 20, "top": 232, "width": "auto", "height": "auto", "color": [0.580, 0.584, 0.525, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "CHANGE PLATFORM IN ARMORY", "clip": true, "visible": true }
+            ]
+          },
+
+          {
+            "type": "panel",
+            "name": "OperationCard",
+            "rect": [800, 364, 440, 190],
+            "left": 800,
+            "top": 364,
+            "width": 440,
+            "height": 190,
+            "color": [0.114, 0.118, 0.086, 0.88],
+            "border": [0.91, 0.902, 0.867, 0.14],
+            "fill": 0,
+            "fontSize": 16,
+            "clip": true,
+            "visible": true,
+            "children": [
+              { "type": "label", "name": "OperationHeader", "rect": [20, 16, 300, 14], "left": 20, "top": 16, "width": "auto", "height": "auto", "color": [0.812, 0.773, 0.588, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "— NEXT OPERATION", "clip": true, "visible": true },
+              { "type": "label", "name": "MenuNextMission", "rect": [20, 34, 400, 34], "left": 20, "top": 34, "width": "auto", "height": "auto", "color": [0.949, 0.941, 0.902, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 26, "text": "PERIMETER BREACH", "clip": true, "visible": true },
+              { "type": "label", "name": "OperationLocation", "rect": [20, 74, 400, 12], "left": 20, "top": 74, "width": "auto", "height": "auto", "color": [0.580, 0.584, 0.525, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "NEON DISTRICT // SECTOR 01", "clip": true, "visible": true },
+              { "type": "panel", "name": "OperationRule", "rect": [20, 96, 400, 1], "left": 20, "top": 96, "width": 400, "height": 1, "color": [0.91, 0.902, 0.867, 0.14], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 16, "clip": true, "visible": true },
+              { "type": "label", "name": "BestScoreTag", "rect": [20, 112, 160, 14], "left": 20, "top": 112, "width": "auto", "height": "auto", "color": [0.580, 0.584, 0.525, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "BEST SCORE", "clip": true, "visible": true },
+              { "type": "label", "name": "MenuBestScore", "rect": [320, 102, 100, 42], "right": 20, "top": 102, "width": "auto", "height": "auto", "color": [0.949, 0.941, 0.902, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 36, "text": "0", "clip": true, "visible": true },
+              { "type": "label", "name": "ThreatTag", "rect": [20, 160, 140, 12], "left": 20, "top": 160, "width": "auto", "height": "auto", "color": [0.580, 0.584, 0.525, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "THREAT ASSESSMENT", "clip": true, "visible": true },
+              { "type": "panel", "name": "ThreatBar1", "rect": [160, 166, 28, 4], "left": 160, "top": 166, "width": 28, "height": 4, "color": [0.812, 0.773, 0.588, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 16, "clip": true, "visible": true },
+              { "type": "panel", "name": "ThreatBar2", "rect": [192, 166, 28, 4], "left": 192, "top": 166, "width": 28, "height": 4, "color": [0.812, 0.773, 0.588, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 16, "clip": true, "visible": true },
+              { "type": "panel", "name": "ThreatBar3", "rect": [224, 166, 28, 4], "left": 224, "top": 166, "width": 28, "height": 4, "color": [0.204, 0.208, 0.165, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 16, "clip": true, "visible": true },
+              { "type": "label", "name": "ThreatLevel", "rect": [264, 158, 120, 14], "left": 264, "top": 158, "width": "auto", "height": "auto", "color": [0.812, 0.773, 0.588, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "ELEVATED", "clip": true, "visible": true }
+            ]
+          },
+
+          {
+            "type": "panel",
+            "name": "StatusCard",
+            "rect": [800, 570, 440, 86],
+            "left": 800,
+            "top": 570,
+            "width": 440,
+            "height": 86,
+            "color": [0.086, 0.090, 0.063, 0.82],
+            "border": [0.91, 0.902, 0.867, 0.14],
+            "fill": 0,
+            "fontSize": 16,
+            "clip": true,
+            "visible": true,
+            "children": [
+              { "type": "label", "name": "StatusHeader", "rect": [20, 14, 300, 14], "left": 20, "top": 14, "width": "auto", "height": "auto", "color": [0.812, 0.773, 0.588, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "— SYSTEM STATUS", "clip": true, "visible": true },
+              { "type": "panel", "name": "StatusDot", "rect": [20, 42, 7, 7], "left": 20, "top": 42, "width": 7, "height": 7, "color": [0.561, 0.639, 0.420, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 16, "clip": true, "visible": true },
+              { "type": "label", "name": "StatusLine", "rect": [36, 36, 300, 16], "left": 36, "top": 36, "width": "auto", "height": "auto", "color": [0.949, 0.941, 0.902, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 12, "text": "ALL SYSTEMS NOMINAL", "clip": true, "visible": true },
+              { "type": "label", "name": "StatusMeta", "rect": [20, 62, 400, 12], "left": 20, "top": 62, "width": "auto", "height": "auto", "color": [0.580, 0.584, 0.525, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "LOCAL BUILD 0.3.0 // SAVE SLOT 01 // PERSISTENCE ON", "clip": true, "visible": true }
+            ]
+          },
+
+          {
+            "type": "panel",
+            "name": "BottomBar",
+            "rect": [0, 676, 1280, 44],
+            "left": 0,
+            "top": 676,
+            "width": "100%",
+            "height": 44,
+            "color": [0.063, 0.067, 0.051, 0.92],
+            "border": [0.91, 0.902, 0.867, 0.14],
+            "fill": 0,
+            "fontSize": 16,
+            "clip": true,
+            "visible": true,
+            "children": [
+              { "type": "panel", "name": "EscKey", "rect": [40, 688, 40, 20], "left": 40, "top": 12, "width": 40, "height": 20, "color": [0.114, 0.118, 0.086, 1], "border": [0.91, 0.902, 0.867, 0.14], "fill": 0, "fontSize": 10, "text": "", "clip": true, "visible": true,
+                "children": [
+                  { "type": "label", "name": "EscKeyLabel", "rect": [0, 5, 40, 10], "left": 0, "top": 5, "width": "100%", "height": "auto", "color": [0.949, 0.941, 0.902, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "ESC", "clip": true, "visible": true }
+                ]
+              },
+              { "type": "label", "name": "EscHint", "rect": [88, 690, 80, 14], "left": 88, "top": 14, "width": "auto", "height": "auto", "color": [0.580, 0.584, 0.525, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "QUIT", "clip": true, "visible": true },
+              { "type": "panel", "name": "LmbKey", "rect": [150, 688, 44, 20], "left": 150, "top": 12, "width": 44, "height": 20, "color": [0.114, 0.118, 0.086, 1], "border": [0.91, 0.902, 0.867, 0.14], "fill": 0, "fontSize": 10, "text": "", "clip": true, "visible": true,
+                "children": [
+                  { "type": "label", "name": "LmbKeyLabel", "rect": [0, 5, 44, 10], "left": 0, "top": 5, "width": "100%", "height": "auto", "color": [0.949, 0.941, 0.902, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "LMB", "clip": true, "visible": true }
+                ]
+              },
+              { "type": "label", "name": "LmbHint", "rect": [202, 690, 100, 14], "left": 202, "top": 14, "width": "auto", "height": "auto", "color": [0.580, 0.584, 0.525, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "SELECT", "clip": true, "visible": true },
+              { "type": "label", "name": "ReadyHint", "rect": [1040, 690, 200, 14], "right": 40, "top": 14, "width": "auto", "height": "auto", "color": [0.812, 0.773, 0.588, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "READY // ALL SYSTEMS NOMINAL", "clip": true, "visible": true }
+            ]
+          }
         ]
       },
+
       {
         "type": "panel",
         "name": "Options",
-        "rect": [390, 110, 500, 500],
-        "color": [0.04, 0.07, 0.12, 0.98],
-        "border": [0.35, 0.55, 0.85, 0.9],
+        "rect": [0, 0, 1280, 720],
+        "left": 0,
+        "top": 0,
+        "width": "100%",
+        "height": "100%",
+        "color": [0, 0, 0, 0],
+        "border": [0, 0, 0, 0],
         "fill": 0,
         "fontSize": 16,
         "clip": true,
         "visible": false,
         "children": [
-          { "type": "label", "name": "OptionsTitle", "rect": [0, 40, 500, 52], "color": [0.30, 0.85, 1, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 32, "text": "OPTIONS", "clip": true, "visible": true },
-          { "type": "label", "name": "SensLabel", "rect": [36, 138, 330, 28], "color": [0.88, 0.92, 0.98, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 17, "text": "Mouse sensitivity: 2.80", "clip": true, "visible": true },
-          { "type": "button", "name": "SensDown", "rect": [380, 134, 40, 34], "color": [0.12, 0.20, 0.32, 1], "border": [0.45, 0.65, 0.9, 0.8], "fill": 0, "fontSize": 20, "text": "-", "clip": true, "visible": true },
-          { "type": "button", "name": "SensUp", "rect": [428, 134, 40, 34], "color": [0.12, 0.20, 0.32, 1], "border": [0.45, 0.65, 0.9, 0.8], "fill": 0, "fontSize": 20, "text": "+", "clip": true, "visible": true },
-          { "type": "label", "name": "MusicLabel", "rect": [36, 196, 330, 28], "color": [0.88, 0.92, 0.98, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 17, "text": "Music: 70%", "clip": true, "visible": true },
-          { "type": "button", "name": "MusicDown", "rect": [380, 192, 40, 34], "color": [0.12, 0.20, 0.32, 1], "border": [0.45, 0.65, 0.9, 0.8], "fill": 0, "fontSize": 20, "text": "-", "clip": true, "visible": true },
-          { "type": "button", "name": "MusicUp", "rect": [428, 192, 40, 34], "color": [0.12, 0.20, 0.32, 1], "border": [0.45, 0.65, 0.9, 0.8], "fill": 0, "fontSize": 20, "text": "+", "clip": true, "visible": true },
-          { "type": "label", "name": "SfxLabel", "rect": [36, 254, 330, 28], "color": [0.88, 0.92, 0.98, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 17, "text": "SFX: 80%", "clip": true, "visible": true },
-          { "type": "button", "name": "SfxDown", "rect": [380, 250, 40, 34], "color": [0.12, 0.20, 0.32, 1], "border": [0.45, 0.65, 0.9, 0.8], "fill": 0, "fontSize": 20, "text": "-", "clip": true, "visible": true },
-          { "type": "button", "name": "SfxUp", "rect": [428, 250, 40, 34], "color": [0.12, 0.20, 0.32, 1], "border": [0.45, 0.65, 0.9, 0.8], "fill": 0, "fontSize": 20, "text": "+", "clip": true, "visible": true },
-          { "type": "button", "name": "Back", "rect": [140, 360, 220, 50], "color": [0.12, 0.20, 0.32, 1], "border": [0.45, 0.65, 0.9, 0.8], "fill": 0, "fontSize": 20, "text": "BACK", "clip": true, "visible": true }
+          { "type": "panel", "name": "OptionsDim", "rect": [0, 0, 1280, 720], "left": 0, "top": 0, "width": "100%", "height": "100%", "color": [0.043, 0.047, 0.035, 0.78], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 16, "clip": true, "visible": true },
+          {
+            "type": "panel",
+            "name": "OptionsCard",
+            "rect": [340, 112, 600, 496],
+            "left": 340,
+            "top": 112,
+            "width": 600,
+            "height": 496,
+            "color": [0.114, 0.118, 0.086, 0.97],
+            "border": [0.91, 0.902, 0.867, 0.30],
+            "fill": 0,
+            "fontSize": 16,
+            "clip": true,
+            "visible": true,
+            "children": [
+              { "type": "panel", "name": "OptionsTop", "rect": [0, 0, 600, 2], "left": 0, "top": 0, "width": 600, "height": 2, "color": [0.812, 0.773, 0.588, 0.95], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 16, "clip": true, "visible": true },
+              { "type": "label", "name": "OptionsEyebrow", "rect": [28, 20, 300, 14], "left": 28, "top": 20, "width": "auto", "height": "auto", "color": [0.812, 0.773, 0.588, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "— SYSTEM / CONFIGURATION", "clip": true, "visible": true },
+              { "type": "label", "name": "OptionsTitle", "rect": [28, 36, 400, 42], "left": 28, "top": 36, "width": "auto", "height": "auto", "color": [0.949, 0.941, 0.902, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 34, "text": "SETTINGS", "clip": true, "visible": true },
+              { "type": "label", "name": "OptionsSub", "rect": [28, 82, 544, 12], "left": 28, "top": 82, "width": "auto", "height": "auto", "color": [0.580, 0.584, 0.525, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "CHANGES APPLY IMMEDIATELY AND PERSIST TO SAVE.JSON", "clip": true, "visible": true },
+              { "type": "panel", "name": "OptionsRule1", "rect": [28, 104, 544, 1], "left": 28, "top": 104, "width": 544, "height": 1, "color": [0.91, 0.902, 0.867, 0.14], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 16, "clip": true, "visible": true },
+
+              { "type": "label", "name": "InputSection", "rect": [28, 118, 200, 12], "left": 28, "top": 118, "width": "auto", "height": "auto", "color": [0.812, 0.773, 0.588, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "INPUT", "clip": true, "visible": true },
+              { "type": "label", "name": "SensLabel", "rect": [28, 140, 380, 20], "left": 28, "top": 140, "width": "auto", "height": "auto", "color": [0.949, 0.941, 0.902, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 15, "text": "Mouse sensitivity: 2.80", "clip": true, "visible": true },
+              { "type": "button", "name": "SensDown", "rect": [480, 136, 36, 30], "left": 480, "top": 136, "width": 36, "height": 30, "color": [0.153, 0.157, 0.118, 1], "border": [0.91, 0.902, 0.867, 0.30], "fill": 0, "fontSize": 18, "text": "-", "clip": true, "visible": true },
+              { "type": "button", "name": "SensUp", "rect": [524, 136, 36, 30], "left": 524, "top": 136, "width": 36, "height": 30, "color": [0.153, 0.157, 0.118, 1], "border": [0.91, 0.902, 0.867, 0.30], "fill": 0, "fontSize": 18, "text": "+", "clip": true, "visible": true },
+              { "type": "panel", "name": "OptionsRule2", "rect": [28, 188, 544, 1], "left": 28, "top": 188, "width": 544, "height": 1, "color": [0.91, 0.902, 0.867, 0.14], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 16, "clip": true, "visible": true },
+
+              { "type": "label", "name": "AudioSection", "rect": [28, 202, 200, 12], "left": 28, "top": 202, "width": "auto", "height": "auto", "color": [0.812, 0.773, 0.588, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "AUDIO", "clip": true, "visible": true },
+              { "type": "label", "name": "MusicLabel", "rect": [28, 224, 380, 20], "left": 28, "top": 224, "width": "auto", "height": "auto", "color": [0.949, 0.941, 0.902, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 15, "text": "Music: 70%", "clip": true, "visible": true },
+              { "type": "button", "name": "MusicDown", "rect": [480, 220, 36, 30], "left": 480, "top": 220, "width": 36, "height": 30, "color": [0.153, 0.157, 0.118, 1], "border": [0.91, 0.902, 0.867, 0.30], "fill": 0, "fontSize": 18, "text": "-", "clip": true, "visible": true },
+              { "type": "button", "name": "MusicUp", "rect": [524, 220, 36, 30], "left": 524, "top": 220, "width": 36, "height": 30, "color": [0.153, 0.157, 0.118, 1], "border": [0.91, 0.902, 0.867, 0.30], "fill": 0, "fontSize": 18, "text": "+", "clip": true, "visible": true },
+              { "type": "label", "name": "SfxLabel", "rect": [28, 268, 380, 20], "left": 28, "top": 268, "width": "auto", "height": "auto", "color": [0.949, 0.941, 0.902, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 15, "text": "SFX: 80%", "clip": true, "visible": true },
+              { "type": "button", "name": "SfxDown", "rect": [480, 264, 36, 30], "left": 480, "top": 264, "width": 36, "height": 30, "color": [0.153, 0.157, 0.118, 1], "border": [0.91, 0.902, 0.867, 0.30], "fill": 0, "fontSize": 18, "text": "-", "clip": true, "visible": true },
+              { "type": "button", "name": "SfxUp", "rect": [524, 264, 36, 30], "left": 524, "top": 264, "width": 36, "height": 30, "color": [0.153, 0.157, 0.118, 1], "border": [0.91, 0.902, 0.867, 0.30], "fill": 0, "fontSize": 18, "text": "+", "clip": true, "visible": true },
+              { "type": "panel", "name": "OptionsRule3", "rect": [28, 316, 544, 1], "left": 28, "top": 316, "width": 544, "height": 1, "color": [0.91, 0.902, 0.867, 0.14], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 16, "clip": true, "visible": true },
+
+              { "type": "label", "name": "OptionsNote1", "rect": [28, 330, 544, 12], "left": 28, "top": 330, "width": "auto", "height": "auto", "color": [0.580, 0.584, 0.525, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "MOUSE SENSITIVITY SCALE 1.00 - 10.00", "clip": true, "visible": true },
+              { "type": "label", "name": "OptionsNote2", "rect": [28, 350, 544, 12], "left": 28, "top": 350, "width": "auto", "height": "auto", "color": [0.580, 0.584, 0.525, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "AUDIO BUS RANGE 0 - 100 // APPLIES TO MENU AND MATCH", "clip": true, "visible": true },
+              { "type": "label", "name": "OptionsFooter", "rect": [28, 456, 544, 12], "left": 28, "top": 456, "width": "auto", "height": "auto", "color": [0.580, 0.584, 0.525, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "BACK RETURN TO OPERATIONS", "clip": true, "visible": true },
+              { "type": "button", "name": "Back", "rect": [28, 394, 544, 50], "left": 28, "top": 394, "width": 544, "height": 50, "color": [0.153, 0.157, 0.118, 1], "border": [0.91, 0.902, 0.867, 0.30], "fill": 0, "fontSize": 17, "text": "BACK", "clip": true, "visible": true }
+            ]
+          }
         ]
       }
     ]

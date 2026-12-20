@@ -66,7 +66,13 @@ public:
 
     void SetText(const std::string& node, const std::string& text) override {
         if (doc_)
-            if (UiNode* n = doc_->Find(node)) n->text = text;
+            if (UiNode* n = doc_->Find(node)) {
+                if (n->text == text) return;
+                n->text = text;
+                // Auto-sized labels measure their text during layout; refresh
+                // the resolved rects when script text changes.
+                doc_->MarkLayoutDirty();
+            }
     }
 
     void SetFill(const std::string& node, float fill) override {
@@ -76,7 +82,12 @@ public:
 
     void SetVisible(const std::string& node, bool visible) override {
         if (doc_)
-            if (UiNode* n = doc_->Find(node)) n->visible = visible;
+            if (UiNode* n = doc_->Find(node)) {
+                if (n->visible == visible) return;
+                n->visible = visible;
+                // Visibility affects flex/auto layouts and hit-testing.
+                doc_->MarkLayoutDirty();
+            }
     }
 
     void SetColor(const std::string& node, float r, float g, float b, float a) override {

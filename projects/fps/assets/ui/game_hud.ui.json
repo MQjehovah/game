@@ -15,73 +15,217 @@
       {
         "type": "panel",
         "name": "Hud",
-        "rect": [16, 16, 430, 132],
-        "color": [0.04, 0.07, 0.12, 0.88],
-        "border": [0.35, 0.55, 0.85, 0.75],
+        "rect": [0, 0, 1280, 720],
+        "left": 0,
+        "top": 0,
+        "width": "100%",
+        "height": "100%",
+        "color": [0, 0, 0, 0],
+        "border": [0, 0, 0, 0],
         "fill": 0,
         "fontSize": 16,
         "clip": true,
         "visible": false,
         "children": [
-          { "type": "label", "name": "HealthLabel", "rect": [12, 14, 210, 24], "color": [0.9, 0.95, 1, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 16, "text": "HP 100 / 100", "clip": true, "visible": true },
-          { "type": "bar", "name": "HealthBar", "rect": [12, 42, 180, 16], "color": [0.9, 0.2, 0.2, 1], "border": [0.4, 0.5, 0.7, 0.8], "fill": 1, "fontSize": 16, "text": "", "clip": true, "visible": true },
-          { "type": "label", "name": "AmmoLabel", "rect": [12, 66, 210, 24], "color": [1, 0.95, 0.72, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 16, "text": "30 / 180", "clip": true, "visible": true },
-          { "type": "label", "name": "WeaponLabel", "rect": [238, 14, 178, 22], "color": [0.75, 0.85, 1, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 15, "text": "Assault Rifle", "clip": true, "visible": true },
-          { "type": "label", "name": "ScoreLabel", "rect": [238, 42, 178, 20], "color": [0.95, 0.9, 0.5, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 15, "text": "Score 0", "clip": true, "visible": true },
-          { "type": "label", "name": "WaveLabel", "rect": [238, 66, 178, 20], "color": [0.72, 0.82, 0.95, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 15, "text": "Wave 0 / 0", "clip": true, "visible": true },
-          { "type": "label", "name": "ObjectiveLabel", "rect": [12, 98, 406, 24], "color": [0.55, 0.85, 0.7, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 15, "text": "Eliminate all hostiles", "clip": true, "visible": true }
+          {
+            "type": "panel",
+            "name": "MissionBlock",
+            "rect": [24, 20, 380, 104],
+            "left": 24,
+            "top": 20,
+            "width": 380,
+            "height": 104,
+            "color": [0.043, 0.047, 0.035, 0.58],
+            "border": [0.91, 0.902, 0.867, 0.14],
+            "fill": 0,
+            "fontSize": 16,
+            "clip": true,
+            "visible": true,
+            "children": [
+              { "type": "label", "name": "MissionEyebrow", "rect": [16, 12, 260, 12], "left": 16, "top": 12, "width": "auto", "height": "auto", "color": [0.812, 0.773, 0.588, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "— ACTIVE OPERATION", "clip": true, "visible": true },
+              { "type": "label", "name": "ObjectiveLabel", "rect": [16, 28, 348, 20], "left": 16, "top": 28, "width": "auto", "height": "auto", "color": [0.949, 0.941, 0.902, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 15, "text": "PERIMETER BREACH // HOSTILES 12", "clip": true, "visible": true },
+              { "type": "label", "name": "WaveLabel", "rect": [16, 58, 200, 14], "left": 16, "top": 58, "width": "auto", "height": "auto", "color": [0.812, 0.773, 0.588, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "WAVE 1 / 3", "clip": true, "visible": true },
+              { "type": "label", "name": "ScoreLabel", "rect": [16, 76, 200, 14], "left": 16, "top": 76, "width": "auto", "height": "auto", "color": [0.725, 0.722, 0.671, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "SCORE 0", "clip": true, "visible": true },
+              { "type": "panel", "name": "MissionRule", "rect": [16, 96, 348, 1], "left": 16, "top": 96, "width": 348, "height": 1, "color": [0.91, 0.902, 0.867, 0.20], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 16, "clip": true, "visible": true }
+            ]
+          },
+
+          {
+            "type": "panel",
+            "name": "HealthPanel",
+            "rect": [24, 610, 300, 86],
+            "left": 24,
+            "top": 610,
+            "width": 300,
+            "height": 86,
+            "color": [0.086, 0.090, 0.063, 0.78],
+            "border": [0.91, 0.902, 0.867, 0.20],
+            "fill": 0,
+            "fontSize": 16,
+            "clip": true,
+            "visible": true,
+            "children": [
+              { "type": "label", "name": "VitalsTag", "rect": [16, 12, 220, 12], "left": 16, "top": 12, "width": "auto", "height": "auto", "color": [0.812, 0.773, 0.588, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "VITALS", "clip": true, "visible": true },
+              { "type": "label", "name": "HealthLabel", "rect": [16, 26, 260, 32], "left": 16, "top": 26, "width": "auto", "height": "auto", "color": [0.949, 0.941, 0.902, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 22, "text": "HP 100 / 100", "clip": true, "visible": true },
+              { "type": "bar", "name": "HealthBar", "rect": [16, 64, 268, 6], "left": 16, "top": 64, "width": 268, "height": 6, "color": [0.949, 0.941, 0.902, 1], "border": [0.91, 0.902, 0.867, 0.20], "fill": 1, "fontSize": 16, "text": "", "clip": true, "visible": true },
+              { "type": "label", "name": "VitalsNote", "rect": [16, 74, 260, 10], "left": 16, "top": 74, "width": "auto", "height": "auto", "color": [0.580, 0.584, 0.525, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 9, "text": "SUIT INTEGRITY", "clip": true, "visible": true }
+            ]
+          },
+
+          {
+            "type": "panel",
+            "name": "AmmoPanel",
+            "rect": [980, 610, 276, 86],
+            "left": 980,
+            "top": 610,
+            "width": 276,
+            "height": 86,
+            "color": [0.086, 0.090, 0.063, 0.78],
+            "border": [0.91, 0.902, 0.867, 0.20],
+            "fill": 0,
+            "fontSize": 16,
+            "clip": true,
+            "visible": true,
+            "children": [
+              { "type": "label", "name": "WeaponLabel", "rect": [120, 10, 140, 12], "right": 16, "top": 10, "width": "auto", "height": "auto", "color": [0.812, 0.773, 0.588, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "ASSAULT RIFLE", "clip": true, "visible": true },
+              { "type": "label", "name": "AmmoLabel", "rect": [100, 26, 160, 38], "right": 16, "top": 26, "width": "auto", "height": "auto", "color": [0.949, 0.941, 0.902, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 30, "text": "30 / 180", "clip": true, "visible": true },
+              { "type": "label", "name": "AmmoNote", "rect": [120, 70, 140, 10], "right": 16, "top": 70, "width": "auto", "height": "auto", "color": [0.580, 0.584, 0.525, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 9, "text": "ROUNDS // RESERVE", "clip": true, "visible": true }
+            ]
+          }
         ]
       },
+
       {
         "type": "panel",
         "name": "PauseMenu",
-        "rect": [440, 160, 400, 400],
-        "color": [0.04, 0.06, 0.10, 0.96],
-        "border": [0.35, 0.55, 0.85, 0.9],
+        "rect": [0, 0, 1280, 720],
+        "left": 0,
+        "top": 0,
+        "width": "100%",
+        "height": "100%",
+        "color": [0, 0, 0, 0],
+        "border": [0, 0, 0, 0],
         "fill": 0,
         "fontSize": 16,
         "clip": true,
         "visible": false,
         "children": [
-          { "type": "label", "name": "PauseTitle", "rect": [0, 40, 400, 56], "color": [0.30, 0.85, 1, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 34, "text": "PAUSED", "clip": true, "visible": true },
-          { "type": "button", "name": "Resume", "rect": [110, 140, 180, 48], "color": [0.12, 0.48, 0.30, 1], "border": [0.45, 0.95, 0.65, 0.9], "fill": 0, "fontSize": 20, "text": "RESUME", "clip": true, "visible": true },
-          { "type": "button", "name": "RestartLevel", "rect": [110, 202, 180, 42], "color": [0.12, 0.20, 0.32, 1], "border": [0.45, 0.65, 0.9, 0.8], "fill": 0, "fontSize": 18, "text": "RESTART", "clip": true, "visible": true },
-          { "type": "button", "name": "ChangeLoadout", "rect": [110, 252, 180, 42], "color": [0.14, 0.34, 0.48, 1], "border": [0.45, 0.85, 0.95, 0.85], "fill": 0, "fontSize": 18, "text": "CHANGE LOADOUT", "clip": true, "visible": true },
-          { "type": "button", "name": "QuitToMenu", "rect": [110, 306, 180, 42], "color": [0.35, 0.16, 0.16, 1], "border": [0.9, 0.45, 0.45, 0.8], "fill": 0, "fontSize": 18, "text": "QUIT TO MENU", "clip": true, "visible": true }
+          { "type": "panel", "name": "PauseDim", "rect": [0, 0, 1280, 720], "left": 0, "top": 0, "width": "100%", "height": "100%", "color": [0.043, 0.047, 0.035, 0.78], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 16, "clip": true, "visible": true },
+          {
+            "type": "panel",
+            "name": "PauseCard",
+            "rect": [420, 140, 440, 440],
+            "left": 420,
+            "top": 140,
+            "width": 440,
+            "height": 440,
+            "color": [0.114, 0.118, 0.086, 0.97],
+            "border": [0.91, 0.902, 0.867, 0.30],
+            "fill": 0,
+            "fontSize": 16,
+            "clip": true,
+            "visible": true,
+            "children": [
+              { "type": "panel", "name": "PauseTop", "rect": [0, 0, 440, 2], "left": 0, "top": 0, "width": 440, "height": 2, "color": [0.812, 0.773, 0.588, 0.95], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 16, "clip": true, "visible": true },
+              { "type": "label", "name": "PauseEyebrow", "rect": [28, 20, 300, 12], "left": 28, "top": 20, "width": "auto", "height": "auto", "color": [0.812, 0.773, 0.588, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "SYSTEM // HOLD", "clip": true, "visible": true },
+              { "type": "label", "name": "PauseTitle", "rect": [28, 36, 384, 48], "left": 28, "top": 36, "width": "auto", "height": "auto", "color": [0.949, 0.941, 0.902, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 40, "text": "PAUSED", "clip": true, "visible": true },
+              { "type": "label", "name": "PauseSub", "rect": [28, 88, 384, 12], "left": 28, "top": 88, "width": "auto", "height": "auto", "color": [0.580, 0.584, 0.525, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "OPERATION SUSPENDED // INPUT LOCKED", "clip": true, "visible": true },
+              { "type": "panel", "name": "PauseRule", "rect": [28, 112, 384, 1], "left": 28, "top": 112, "width": 384, "height": 1, "color": [0.91, 0.902, 0.867, 0.14], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 16, "clip": true, "visible": true },
+              { "type": "button", "name": "Resume", "rect": [28, 134, 384, 52], "left": 28, "top": 134, "width": 384, "height": 52, "color": [0.290, 0.290, 0.200, 1], "border": [0.812, 0.773, 0.588, 0.95], "fill": 0, "fontSize": 18, "text": "RESUME", "clip": true, "visible": true },
+              { "type": "button", "name": "RestartLevel", "rect": [28, 198, 384, 46], "left": 28, "top": 198, "width": 384, "height": 46, "color": [0.153, 0.157, 0.118, 1], "border": [0.91, 0.902, 0.867, 0.30], "fill": 0, "fontSize": 16, "text": "RESTART OPERATION", "clip": true, "visible": true },
+              { "type": "button", "name": "ChangeLoadout", "rect": [28, 254, 384, 46], "left": 28, "top": 254, "width": 384, "height": 46, "color": [0.153, 0.157, 0.118, 1], "border": [0.91, 0.902, 0.867, 0.30], "fill": 0, "fontSize": 16, "text": "CHANGE LOADOUT", "clip": true, "visible": true },
+              { "type": "button", "name": "QuitToMenu", "rect": [28, 310, 384, 46], "left": 28, "top": 310, "width": 384, "height": 46, "color": [0.353, 0.153, 0.118, 1], "border": [0.784, 0.333, 0.239, 0.90], "fill": 0, "fontSize": 16, "text": "QUIT TO MENU", "clip": true, "visible": true },
+              { "type": "label", "name": "PauseFooter", "rect": [28, 378, 384, 12], "left": 28, "top": 378, "width": "auto", "height": "auto", "color": [0.580, 0.584, 0.525, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "P RESUME // SELECT QUIT TO MENU", "clip": true, "visible": true }
+            ]
+          }
         ]
       },
+
       {
         "type": "panel",
         "name": "GameOverPanel",
-        "rect": [390, 210, 500, 300],
-        "color": [0.10, 0.03, 0.03, 0.96],
-        "border": [0.9, 0.25, 0.25, 0.9],
+        "rect": [0, 0, 1280, 720],
+        "left": 0,
+        "top": 0,
+        "width": "100%",
+        "height": "100%",
+        "color": [0, 0, 0, 0],
+        "border": [0, 0, 0, 0],
         "fill": 0,
         "fontSize": 16,
         "clip": true,
         "visible": false,
         "children": [
-          { "type": "label", "name": "GameOverTitle", "rect": [0, 42, 500, 60], "color": [1, 0.35, 0.3, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 40, "text": "MISSION FAILED", "clip": true, "visible": true },
-          { "type": "label", "name": "FinalScoreLabel", "rect": [0, 118, 500, 34], "color": [0.95, 0.9, 0.55, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 22, "text": "Score 0", "clip": true, "visible": true },
-          { "type": "button", "name": "Retry", "rect": [120, 178, 260, 46], "color": [0.12, 0.48, 0.30, 1], "border": [0.45, 0.95, 0.65, 0.9], "fill": 0, "fontSize": 19, "text": "RETRY MISSION", "clip": true, "visible": true },
-          { "type": "button", "name": "GameOverMenu", "rect": [120, 236, 260, 42], "color": [0.12, 0.20, 0.32, 1], "border": [0.45, 0.65, 0.9, 0.8], "fill": 0, "fontSize": 17, "text": "MAIN MENU", "clip": true, "visible": true }
+          { "type": "panel", "name": "GameOverDim", "rect": [0, 0, 1280, 720], "left": 0, "top": 0, "width": "100%", "height": "100%", "color": [0.043, 0.047, 0.035, 0.78], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 16, "clip": true, "visible": true },
+          {
+            "type": "panel",
+            "name": "GameOverCard",
+            "rect": [400, 190, 480, 320],
+            "left": 400,
+            "top": 190,
+            "width": 480,
+            "height": 320,
+            "color": [0.114, 0.118, 0.086, 0.97],
+            "border": [0.784, 0.333, 0.239, 0.70],
+            "fill": 0,
+            "fontSize": 16,
+            "clip": true,
+            "visible": true,
+            "children": [
+              { "type": "panel", "name": "GameOverTop", "rect": [0, 0, 480, 2], "left": 0, "top": 0, "width": 480, "height": 2, "color": [0.784, 0.333, 0.239, 0.95], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 16, "clip": true, "visible": true },
+              { "type": "label", "name": "GameOverEyebrow", "rect": [28, 20, 384, 12], "left": 28, "top": 20, "width": "auto", "height": "auto", "color": [0.784, 0.333, 0.239, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "OPERATION // TERMINATED", "clip": true, "visible": true },
+              { "type": "label", "name": "GameOverTitle", "rect": [28, 36, 424, 44], "left": 28, "top": 36, "width": "auto", "height": "auto", "color": [0.784, 0.333, 0.239, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 36, "text": "MISSION FAILED", "clip": true, "visible": true },
+              { "type": "label", "name": "FinalScoreLabel", "rect": [28, 94, 424, 28], "left": 28, "top": 94, "width": "auto", "height": "auto", "color": [0.949, 0.941, 0.902, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 22, "text": "Score 0", "clip": true, "visible": true },
+              { "type": "panel", "name": "GameOverRule", "rect": [28, 128, 424, 1], "left": 28, "top": 128, "width": 424, "height": 1, "color": [0.91, 0.902, 0.867, 0.14], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 16, "clip": true, "visible": true },
+              { "type": "button", "name": "Retry", "rect": [28, 150, 424, 52], "left": 28, "top": 150, "width": 424, "height": 52, "color": [0.290, 0.290, 0.200, 1], "border": [0.812, 0.773, 0.588, 0.95], "fill": 0, "fontSize": 18, "text": "RETRY MISSION", "clip": true, "visible": true },
+              { "type": "button", "name": "GameOverMenu", "rect": [28, 214, 424, 46], "left": 28, "top": 214, "width": 424, "height": 46, "color": [0.153, 0.157, 0.118, 1], "border": [0.91, 0.902, 0.867, 0.30], "fill": 0, "fontSize": 16, "text": "MAIN MENU", "clip": true, "visible": true },
+              { "type": "label", "name": "GameOverFooter", "rect": [28, 276, 424, 12], "left": 28, "top": 276, "width": "auto", "height": "auto", "color": [0.580, 0.584, 0.525, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "ENTER RETRY // SELECT MAIN MENU", "clip": true, "visible": true }
+            ]
+          }
         ]
       },
+
       {
         "type": "panel",
         "name": "VictoryPanel",
-        "rect": [390, 180, 500, 360],
-        "color": [0.03, 0.10, 0.05, 0.96],
-        "border": [0.35, 0.95, 0.55, 0.9],
+        "rect": [0, 0, 1280, 720],
+        "left": 0,
+        "top": 0,
+        "width": "100%",
+        "height": "100%",
+        "color": [0, 0, 0, 0],
+        "border": [0, 0, 0, 0],
         "fill": 0,
         "fontSize": 16,
         "clip": true,
         "visible": false,
         "children": [
-          { "type": "label", "name": "VictoryTitle", "rect": [0, 42, 500, 60], "color": [0.45, 1, 0.65, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 42, "text": "MISSION COMPLETE", "clip": true, "visible": true },
-          { "type": "label", "name": "VictoryScoreLabel", "rect": [0, 120, 500, 34], "color": [0.95, 0.9, 0.55, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 22, "text": "Score 0", "clip": true, "visible": true },
-          { "type": "button", "name": "NextLevel", "rect": [120, 180, 260, 48], "color": [0.12, 0.48, 0.30, 1], "border": [0.45, 0.95, 0.65, 0.9], "fill": 0, "fontSize": 19, "text": "CONTINUE", "clip": true, "visible": true },
-          { "type": "button", "name": "VictoryMenu", "rect": [120, 240, 260, 42], "color": [0.12, 0.20, 0.32, 1], "border": [0.45, 0.65, 0.9, 0.8], "fill": 0, "fontSize": 17, "text": "MAIN MENU", "clip": true, "visible": true }
+          { "type": "panel", "name": "VictoryDim", "rect": [0, 0, 1280, 720], "left": 0, "top": 0, "width": "100%", "height": "100%", "color": [0.043, 0.047, 0.035, 0.78], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 16, "clip": true, "visible": true },
+          {
+            "type": "panel",
+            "name": "VictoryCard",
+            "rect": [400, 180, 480, 360],
+            "left": 400,
+            "top": 180,
+            "width": 480,
+            "height": 360,
+            "color": [0.114, 0.118, 0.086, 0.97],
+            "border": [0.561, 0.639, 0.420, 0.70],
+            "fill": 0,
+            "fontSize": 16,
+            "clip": true,
+            "visible": true,
+            "children": [
+              { "type": "panel", "name": "VictoryTop", "rect": [0, 0, 480, 2], "left": 0, "top": 0, "width": 480, "height": 2, "color": [0.561, 0.639, 0.420, 0.95], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 16, "clip": true, "visible": true },
+              { "type": "label", "name": "VictoryEyebrow", "rect": [28, 20, 384, 12], "left": 28, "top": 20, "width": "auto", "height": "auto", "color": [0.561, 0.639, 0.420, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "OPERATION // COMPLETE", "clip": true, "visible": true },
+              { "type": "label", "name": "VictoryTitle", "rect": [28, 36, 424, 44], "left": 28, "top": 36, "width": "auto", "height": "auto", "color": [0.561, 0.639, 0.420, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 34, "text": "MISSION COMPLETE", "clip": true, "visible": true },
+              { "type": "label", "name": "VictoryScoreLabel", "rect": [28, 96, 424, 28], "left": 28, "top": 96, "width": "auto", "height": "auto", "color": [0.949, 0.941, 0.902, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 22, "text": "Score 0", "clip": true, "visible": true },
+              { "type": "panel", "name": "VictoryRule", "rect": [28, 130, 424, 1], "left": 28, "top": 130, "width": 424, "height": 1, "color": [0.91, 0.902, 0.867, 0.14], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 16, "clip": true, "visible": true },
+              { "type": "button", "name": "NextLevel", "rect": [28, 152, 424, 52], "left": 28, "top": 152, "width": 424, "height": 52, "color": [0.290, 0.290, 0.200, 1], "border": [0.812, 0.773, 0.588, 0.95], "fill": 0, "fontSize": 18, "text": "CONTINUE", "clip": true, "visible": true },
+              { "type": "button", "name": "VictoryMenu", "rect": [28, 216, 424, 46], "left": 28, "top": 216, "width": 424, "height": 46, "color": [0.153, 0.157, 0.118, 1], "border": [0.91, 0.902, 0.867, 0.30], "fill": 0, "fontSize": 16, "text": "MAIN MENU", "clip": true, "visible": true },
+              { "type": "label", "name": "VictoryFooter", "rect": [28, 278, 424, 12], "left": 28, "top": 278, "width": "auto", "height": "auto", "color": [0.580, 0.584, 0.525, 1], "border": [0, 0, 0, 0], "fill": 0, "fontSize": 10, "text": "ENTER CONTINUE // SELECT MAIN MENU", "clip": true, "visible": true }
+            ]
+          }
         ]
       }
     ]

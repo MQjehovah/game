@@ -1,11 +1,11 @@
 #pragma once
 
 // C1: 渲染编排子系统（Task 16）：GameRuntime 绘制子系统的独立类。拥有 draw list
-// （draws_/drawKeys_/drawBatches_/batchModels_/drawBvh_/bvhVisible_/drawOrder_）+
+// （draws_/drawKeys_/drawBatches_/batchModels_/drawOrder_/drawSortKeys_）+
 // 植被缓存（vegCache_），实现 BuildDrawList/SyncDrawKeys/ResolveDrawItem/
 // ResolveOrSkip/ResolveMeshKey/DrawVegetation/VegetationMesh 以及整个 Draw 方法体
 // （BeginFrame 后处理 + 场景相机/光照 + BuildDrawList + HUD anchors + 实例批处理 +
-// BVH 剔除 + 粒子/投射物/植被 + 2D canvas on_render）。纯机械拆分自 GameRuntime
+// 内联视锥剔除 + 粒子/投射物/植被 + 2D canvas on_render）。纯机械拆分自 GameRuntime
 // （Task 16），不改变任何绘制行为。
 //
 // 共享状态边界：ecs::World（GameRuntime 拥有）经参数传入；AssetManager/
@@ -30,7 +30,6 @@
 #include "neon/gfx/material.hpp"
 #include "neon/assets/asset_manager.hpp"
 #include "neon/gfx/mesh.hpp"
-#include "neon/math/bvh.hpp"
 #include "neon/math/mat4.hpp"
 #include "neon/math/vec2.hpp"
 #include "neon/math/vec3.hpp"
@@ -111,7 +110,7 @@ public:
     // 即此签名（BuildDrawList 本身不触碰 renderer）。
     void Build(ecs::World& world, AnimationSystem& anims);
     // 解析通道：对每个 draw item 执行 ResolveOrSkip（异步未就绪的项跳过，下帧
-    // 重试）。Draw 内部的 BVH 与绘制循环为保持原调用时序逐项内联 ResolveOrSkip，
+    // 重试）。Draw 内部的绘制循环为保持原调用时序逐项内联 ResolveOrSkip，
     // 本方法是整列表的一次性解析入口（test/host 用）。
     void Resolve(ecs::World& world, gfx::Renderer& renderer, AnimationSystem& anims);
 
@@ -297,10 +296,6 @@ private:
     // Instanced-batching scratch for opaque static meshes (per-frame reuse).
     std::vector<DrawBatch> drawBatches_;
     std::vector<math::Mat4> batchModels_;
-    // G1-2 spatial index: per-frame BVH over batchable draw items, used to
-    // pre-cull the camera frustum before instanced draws (id = draw index).
-    math::Bvh drawBvh_;
-    std::vector<uint8_t> bvhVisible_;
     // Sprite sort scratch (reused instead of a fresh allocation every frame).
     std::vector<size_t> drawOrder_;
     std::vector<DrawSortKey> drawSortKeys_;

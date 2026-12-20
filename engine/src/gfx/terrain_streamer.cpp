@@ -46,16 +46,18 @@ void TerrainStreamer::Update(Renderer& renderer, const math::Vec3& focus, float 
               });
 
     int built = 0;
+    // Reuse the CPU-side buffers across chunks built in the same frame.
+    world::TerrainChunkMeshData data;
+    std::vector<Vertex3D> verts;
     for (const auto& key : missing_) {
         if (chunks_.size() >= config_.maxResident) break;
         if (built >= config_.buildsPerFrame) break;
 
-        world::TerrainChunkMeshData data;
         world::BuildTerrainChunkData(*world_, key, config_.cells, config_.skirtDepth, data);
         if (data.vertices.empty() || data.indices.empty()) continue;
 
-        std::vector<Vertex3D> verts;
-        verts.reserve(data.vertices.size());
+        verts.clear();
+        if (verts.capacity() < data.vertices.size()) verts.reserve(data.vertices.size());
         for (const auto& v : data.vertices) {
             Vertex3D out;
             out.pos = v.position;

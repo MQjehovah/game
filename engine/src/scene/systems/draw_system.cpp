@@ -171,13 +171,18 @@ void DrawSystem::Build(ecs::World& world, AnimationSystem& anims) {
     // Synchronize with the live entity set: scripts can Spawn/Despawn entities
     // (SpawnSprite, Despawn) while running, so drop dead draws and append new
     // mesh/sprite entities each call while keeping resolved items cached.
+    // Rebuild the hash index only when something actually died; in steady
+    // state this used to clear + re-insert ~1400 keys (and allocate nodes)
+    // every single frame. New items insert their key at the append site below.
+    const size_t drawCountBefore = draws_.size();
     draws_.erase(std::remove_if(draws_.begin(), draws_.end(),
                                 [&](const DrawItem& d) { return !world.Alive(d.ent); }),
                  draws_.end());
-    // B6: rebuild the alive-entity index once (draws_ shrinks above); the
-    // contains() checks below become O(1) lookups instead of O(N) scans.
-    drawKeys_.clear();
-    for (const DrawItem& d : draws_) drawKeys_.insert(EntityKey(d.ent));
+    if (draws_.size() != drawCountBefore) {
+        drawKeys_.clear();
+        drawKeys_.reserve(draws_.size() * 2 + 16);
+        for (const DrawItem& d : draws_) drawKeys_.insert(EntityKey(d.ent));
+    }
     // Task 12: per-entity animation state lives in AnimationSystem (not the
     // draw items). Drop the state+binding of every entity whose draw item is
     // gone - the binding points at the item's SkinnedModel, which is freed
@@ -187,14 +192,18 @@ void DrawSystem::Build(ecs::World& world, AnimationSystem& anims) {
     // state (clip-name changes re-resolve; a deactivated override is dropped).
     // Entities without a registered state (unresolved skinned items) no-op;
     // ResolveDrawItem seeds their state from the component when it resolves.
-    for (const DrawItem& d : draws_) {
-        const SceneAnimOverride* ov = world.Get<SceneAnimOverride>(d.ent);
-        if (!ov || !ov->active) {
-            anims.SyncOverride(EntityKey(d.ent), {});
-            continue;
+    // With zero animation states (most non-skinned scenes) every SyncOverride
+    // would just miss the map lookup, so skip the whole pass.
+    if (anims.Count() > 0) {
+        for (const DrawItem& d : draws_) {
+            const SceneAnimOverride* ov = world.Get<SceneAnimOverride>(d.ent);
+            if (!ov || !ov->active) {
+                anims.SyncOverride(EntityKey(d.ent), {});
+                continue;
+            }
+            anims.SyncOverride(EntityKey(d.ent),
+                               {ov->clip, ov->loop, ov->speed, ov->crossFade, true});
         }
-        anims.SyncOverride(EntityKey(d.ent),
-                           {ov->clip, ov->loop, ov->speed, ov->crossFade, true});
     }
     auto contains = [this](ecs::Entity e) { return drawKeys_.count(EntityKey(e)) != 0; };
     auto view = world.ViewAll<SceneMesh>();
@@ -243,6 +252,7 @@ void DrawSystem::Build(ecs::World& world, AnimationSystem& anims) {
                     draws_.push_back(std::move(c));
                 }
             }
+            drawKeys_.insert(EntityKey(ent));
             continue;
         }
         DrawItem item;
@@ -361,6 +371,7 @@ void DrawSystem::Build(ecs::World& world, AnimationSystem& anims) {
         // ResolveDrawItem seeds the entity's AnimationSystem state from it, so
         // a newly-tracked item needs no animation fields on the draw item.
         draws_.push_back(std::move(item));
+        drawKeys_.insert(EntityKey(ent));
     }
     auto spriteView = world.ViewAll<SceneSprite>();
     for (size_t i = 0; i < spriteView.Size(); ++i) {
@@ -395,6 +406,7 @@ void DrawSystem::Build(ecs::World& world, AnimationSystem& anims) {
         // 2D sprites are lit so the scene's ambient/sun/lights affect them.
         item.mat = gfx::Material::Lit({}, ParseColorHex(s->colorHex), 8.0f);
         draws_.push_back(std::move(item));
+        drawKeys_.insert(EntityKey(ent));
     }
     // P1-1 tilemap: every non-empty cell becomes a sprite draw item offset by
     // its cell position (the entity scale sets the cell size).
@@ -418,6 +430,7 @@ void DrawSystem::Build(ecs::World& world, AnimationSystem& anims) {
                 draws_.push_back(std::move(item));
             }
         }
+        drawKeys_.insert(EntityKey(ent));
     }
     // P2-1 ground decals: a flat textured quad on the XZ plane.
     auto decalView = world.ViewAll<SceneDecal>();
@@ -440,8 +453,8 @@ void DrawSystem::Build(ecs::World& world, AnimationSystem& anims) {
         // from the scene depth and conforms the decal to it.
         item.mat.decal = true;
         draws_.push_back(std::move(item));
+        drawKeys_.insert(EntityKey(ent));
     }
-    SyncDrawKeys();
 }
 
 // B6: re-sync the alive-entity index after every append site in BuildDrawList
@@ -1254,6 +1267,16 @@ void DrawSystem::Draw(gfx::Renderer& renderer, const gfx::Camera& camera, const 
                       math::Vec2& uiOffset) {
     if (!content_.assets) return; // sim-only runtime draws nothing (running_ checked by caller)
     core::ScopedTimer drawTimer("runtime.draw");
+    // Per-stage breakdown for the --bench profiler report. Cheap (clock reads
+    // only) and lets a regression be attributed to setup/terrain/sort/shadow/
+    // batching/main/vegetation without a sampling profiler attached.
+    auto& drawProfiler = core::Profiler::Get();
+    double drawLapMs = drawProfiler.NowMs();
+    auto drawLap = [&](const char* name) {
+        const double now = drawProfiler.NowMs();
+        drawProfiler.AddTiming(name, now - drawLapMs);
+        drawLapMs = now;
+    };
     // Post-process FX overrides (mirrors the editor toggles so play matches).
     renderer.SetSsaoEnabled(params.ssao);
     renderer.SetSsaoIntensity(params.ssaoIntensity);
@@ -1341,11 +1364,25 @@ void DrawSystem::Draw(gfx::Renderer& renderer, const gfx::Camera& camera, const 
         const script::Value distVar = scriptCtx.gameVars.Get("cameraDist");
         if (distVar.type == script::Value::Type::Number && distVar.number > 0.0)
             dist = math::Clamp(static_cast<float>(distVar.number), 2.0f, 80.0f);
+        // Scripts may drive FOV for ADS / sprint kick (degrees, vertical FOV).
+        const script::Value fovVar = scriptCtx.gameVars.Get("cameraFov");
+        if (fovVar.type == script::Value::Type::Number && fovVar.number > 0.0)
+            cam.fovY = math::Clamp(static_cast<float>(fovVar.number), 25.0f, 110.0f) *
+                       math::kDegToRad;
         math::Vec3 offset{std::sin(yaw) * std::cos(pitch), std::sin(pitch),
                           std::cos(yaw) * std::cos(pitch)};
         cam.position = focus + offset * dist;
         cam.target = focus;
         cam.up = {0, 1, 0};
+        // Optional camera roll (degrees) for strafe lean / hit reactions.
+        const script::Value rollVar = scriptCtx.gameVars.Get("cameraRoll");
+        if (rollVar.type == script::Value::Type::Number && rollVar.number != 0.0) {
+            const float roll =
+                math::Clamp(static_cast<float>(rollVar.number), -20.0f, 20.0f) * math::kDegToRad;
+            const math::Vec3 fwd = -offset;
+            const math::Vec3 right = math::Cross(fwd, cam.up).Normalized();
+            cam.up = cam.up * std::cos(roll) + right * std::sin(roll);
+        }
         cam.ortho = false;
         usedCameraEntity = true;
     }
@@ -1581,20 +1618,24 @@ void DrawSystem::Draw(gfx::Renderer& renderer, const gfx::Camera& camera, const 
         renderer.RefreshShadowPass();
         renderer.DrawSky();
     }
+    drawLap("draw.setup");
     // Procedural terrain: after the resolved camera, shadow cascades and sky /
     // light uniforms are live, and before the opaque entity draw list so
     // normal depth ordering applies.
     if (params.terrainStreamer != nullptr && params.terrainMaterial != nullptr) {
         params.terrainStreamer->Update(renderer, cam.position, 1.0f / 60.0f);
+        drawLap("draw.terrainUpd");
         params.terrainStreamer->Draw(renderer, cam.ViewProjection(drawAspect),
                                      *params.terrainMaterial);
     }
+    drawLap("draw.terrain");
     // Scripts may have spawned/despawned sprite entities since the last frame.
     Build(world, anims);
     // G1-3: refresh the world-transform cache (parent-before-child, arbitrary
     // depth) once per frame; the BVH pass and the draw loop read it instead of
     // re-walking parent chains per entity.
     sceneTree.Rebuild(world);
+    drawLap("draw.build");
     // B7: compute each skinned entity's pose ONCE per frame and reuse it in the
     // HUD anchor pass and the main draw loop (each used to call PoseFor, which
     // samples every animation curve + builds every bone matrix).
@@ -1734,6 +1775,8 @@ void DrawSystem::Draw(gfx::Renderer& renderer, const gfx::Camera& camera, const 
     drawOrder_.resize(draws_.size());
     for (size_t i = 0; i < drawOrder_.size(); ++i) drawOrder_[i] = i;
     const bool depthOrdered = renderer.DepthTestAvailable();
+    const bool hasHiddenEntities = !hiddenEntities.empty();
+    const bool hasEntityHighlights = !entityHighlights.empty();
     if (depthOrdered) {
         drawSortKeys_.resize(draws_.size());
         for (size_t i = 0; i < draws_.size(); ++i) {
@@ -1741,6 +1784,7 @@ void DrawSystem::Draw(gfx::Renderer& renderer, const gfx::Camera& camera, const 
             const bool alive = world.Alive(d.ent);
             const SceneSortOrder* so = alive ? world.Get<SceneSortOrder>(d.ent) : nullptr;
             const bool highlighted =
+                hasEntityHighlights &&
                 entityHighlights.find(EntityKey(d.ent)) != entityHighlights.end();
             DrawSortKey k;
             k.z = so ? so->z : 0.0f;
@@ -1755,28 +1799,42 @@ void DrawSystem::Draw(gfx::Renderer& renderer, const gfx::Camera& camera, const 
             }
             drawSortKeys_[i] = k;
         }
-        std::stable_sort(drawOrder_.begin(), drawOrder_.end(), [&](size_t a, size_t b) {
+        // std::sort + explicit index tie-break reproduces stable_sort's order
+        // without allocating a temporary merge buffer every frame.
+        std::sort(drawOrder_.begin(), drawOrder_.end(), [&](size_t a, size_t b) {
             const DrawSortKey& ka = drawSortKeys_[a];
             const DrawSortKey& kb = drawSortKeys_[b];
             if (ka.group != kb.group) return ka.group < kb.group;
-            if (ka.group == 0) return false;                  // keep creation order
-            if (ka.group == 1) return ka.dist < kb.dist;      // opaque front-to-back
-            if (ka.group == 2) return ka.dist > kb.dist;      // transparent back-to-front
-            return ka.z < kb.z;                               // 2D painter's order
+            if (ka.group == 0) return a < b;                  // keep creation order
+            if (ka.group == 1) {                              // opaque front-to-back
+                if (ka.dist != kb.dist) return ka.dist < kb.dist;
+                return a < b;
+            }
+            if (ka.group == 2) {                              // transparent back-to-front
+                if (ka.dist != kb.dist) return ka.dist > kb.dist;
+                return a < b;
+            }
+            if (ka.z != kb.z) return ka.z < kb.z;             // 2D painter's order
+            return a < b;
         });
     } else {
-        std::stable_sort(drawOrder_.begin(), drawOrder_.end(), [&](size_t a, size_t b) {
+        std::sort(drawOrder_.begin(), drawOrder_.end(), [&](size_t a, size_t b) {
             const SceneSortOrder* sa = world.Get<SceneSortOrder>(draws_[a].ent);
             const SceneSortOrder* sb = world.Get<SceneSortOrder>(draws_[b].ent);
-            return (sa ? sa->z : 0.0f) < (sb ? sb->z : 0.0f);
+            const float za = sa ? sa->z : 0.0f;
+            const float zb = sb ? sb->z : 0.0f;
+            if (za != zb) return za < zb;
+            return a < b;
         });
     }
+    drawLap("draw.sort");
     // Re-run the cascade shadow pass NOW: the earlier SetCamera/RefreshShadowPass
     // ran BEFORE Build recorded this frame's casters, so the shadow maps were
     // rendered empty and every receiver sampled factor=1 (no tree shadows on
     // the ground in play). After Build the casters exist; re-render the maps so
     // the main draw loop below samples this frame's real occluders.
     renderer.RefreshShadowPass();
+
     // Instanced batching: opaque static meshes with the same mesh + material
     // group into one instanced draw call. Only when the depth buffer works -
     // the no-depth fallback relies on painter's order, which batching would
@@ -1791,39 +1849,11 @@ void DrawSystem::Draw(gfx::Renderer& renderer, const gfx::Camera& camera, const 
     // frustum, so instanced draws only receive visible instances (the
     // renderer then skips its own per-instance test). Uses the renderer's own
     // Frustum::Intersects test, so the visible set is identical to before.
-    drawBvh_.Clear();
-    bvhVisible_.assign(draws_.size(), 0);
-    if (canBatch) {
-        for (size_t idx : drawOrder_) {
-            DrawItem& item = draws_[idx];
-            if (!world.Alive(item.ent)) continue;
-            if (hiddenEntities.count(EntityKey(item.ent)) != 0) continue;
-            ResolveOrSkip(item, renderer, world, anims);
-            if (!item.resolved || item.failed) continue;
-            if (!world.Get<SceneTransform>(item.ent)) continue;
-            if (item.skinned || item.isSprite || item.isDecal || item.mat.transparent ||
-                item.mat.shader.Valid() || !item.mesh.Valid() || item.suppressMesh)
-                continue;
-            const math::Mat4 model = sceneTree.CachedLocalToWorld(item.ent);
-            // Column-vector convention: the translation is the last COLUMN of
-            // the row-major matrix (m[3], m[7], m[11]), not the last row.
-            // G2-3: a terrain chunk uses its patch centre (not the terrain
-            // origin) so distance LOD is chosen per patch.
-            const math::Vec3 worldPos = item.isTerrainChunk
-                                            ? model.TransformPoint(item.chunkCenterLocal)
-                                            : math::Vec3{model.m[3], model.m[7], model.m[11]};
-            const gfx::Mesh drawMesh =
-                SelectLodMesh(item.mesh, item.chain, worldPos, cam.position);
-            if (!drawMesh.Valid()) continue;
-            drawBvh_.Insert(static_cast<math::Bvh::Id>(idx),
-                            math::TransformAABB(item.hasGltfBounds ? item.gltfBounds
-                                                                   : drawMesh.Bounds(),
-                                                model));
-        }
-        if (!drawBvh_.Empty())
-            drawBvh_.QueryFrustum(renderer.ViewFrustum(),
-                                  [&](math::Bvh::Id id) { bvhVisible_[id] = 1; });
-    }
+    // Per-frame BVH pre-cull was removed here: building the AABB tree cost
+    // ~4 ms/frame on the road/POI scene and every batchable item was then
+    // resolved + LOD-selected a second time in the main loop below. The
+    // main loop now does the same single AABB-vs-frustum test inline (the
+    // identical test Renderer::DrawMesh already uses for non-batched items).
     // Batch lookup key: mesh + the material fields SameMaterial compares. The
     // hash only narrows the candidates; SameMaterial still decides, so hash
     // collisions are harmless.
@@ -1882,14 +1912,17 @@ void DrawSystem::Draw(gfx::Renderer& renderer, const gfx::Camera& camera, const 
             ++dead; // scripts can Despawn entities mid-playtest
             continue;
         }
-        if (hiddenEntities.count(EntityKey(item.ent)) != 0) continue; // SetVisible(false)
+        if (hasHiddenEntities && hiddenEntities.count(EntityKey(item.ent)) != 0)
+            continue; // SetVisible(false)
         // SetEntityHighlight: fresnel edge glow on the selected / targeted unit.
         script::EntityHighlight hl;
         bool highlighted = false;
-        if (auto it = entityHighlights.find(EntityKey(item.ent));
-            it != entityHighlights.end() && it->second.strength > 0.0f) {
-            hl = it->second;
-            highlighted = true;
+        if (hasEntityHighlights) {
+            if (auto it = entityHighlights.find(EntityKey(item.ent));
+                it != entityHighlights.end() && it->second.strength > 0.0f) {
+                hl = it->second;
+                highlighted = true;
+            }
         }
         ResolveOrSkip(item, renderer, world, anims);
         if (!item.resolved || item.failed) continue;
@@ -1973,11 +2006,11 @@ void DrawSystem::Draw(gfx::Renderer& renderer, const gfx::Camera& camera, const 
         if (batchable) {
             gfx::Mesh drawMesh = SelectLodMesh(item.mesh, item.chain, worldPos, cam.position);
             if (!drawMesh.Valid()) continue;
-            if (!bvhVisible_.empty() && bvhVisible_[idx] == 0) {
-                // Pre-culled from the CAMERA view, but it may still cast into
-                // the visible region (sun behind/beside the camera). Record it
-                // without drawing so the CSM caster set - and its bounds/depth
-                // range - does not change as the camera turns.
+            const math::AABB batchBounds = math::TransformAABB(
+                item.hasGltfBounds ? item.gltfBounds : drawMesh.Bounds(), model);
+            if (!viewFrustum.Intersects(batchBounds)) {
+                // Off-screen batchable item: keep it in the CSM caster set so
+                // shadows near the view edge don't pop with camera rotation.
                 renderer.RecordShadowCaster(drawMesh, model, item.mat);
                 continue;
             }
@@ -2091,6 +2124,7 @@ void DrawSystem::Draw(gfx::Renderer& renderer, const gfx::Camera& camera, const 
         }
     }
     flushBatches();
+    drawLap("draw.main");
     // Skill projectiles (fireballs): bright glowing orbs (ProjectileSystem
     // lazily builds the shared fireball mesh on first use).
     projectiles.Draw(renderer);
@@ -2103,6 +2137,7 @@ void DrawSystem::Draw(gfx::Renderer& renderer, const gfx::Camera& camera, const 
     // right-drag orbits the foliage billboards while the world stays put.
     DrawVegetation(renderer, cam, world, sceneTree);
     DrawProceduralScatter(renderer, cam, params.terrainWorld, world);
+    drawLap("draw.veg");
     // Script VFX particles: world-space camera-facing billboards (additive +
     // alpha batches), drawn INSIDE the HDR target so bright particles bloom.
     particles.Draw(renderer);
@@ -2168,6 +2203,7 @@ void DrawSystem::Draw(gfx::Renderer& renderer, const gfx::Camera& camera, const 
         // authored instead of being tone-mapped/bloomed with the 3D scene.
         // ScriptCanvas::Flush is called from FlushCanvas (post-EndScene).
     }
+    drawLap("draw.2d");
 }
 
 gfx::Mesh DrawSystem::MeshForEntity(const ecs::Entity& ent, const gfx::Camera& camera,
@@ -2253,8 +2289,6 @@ void DrawSystem::Clear() {
     drawBatches_.clear();
     batchModels_.clear();
     batchLookup_.clear();
-    drawBvh_.Clear();
-    bvhVisible_.clear();
     drawOrder_.clear();
     if (scatterFuture_.valid()) scatterFuture_.wait();
     scatterBuilding_ = false;

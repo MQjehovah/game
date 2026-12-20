@@ -331,6 +331,8 @@ void ShadowSystem::RunPass(const Camera& camera, float aspect, const math::Vec3&
                            int pointCount) {
     if (!csmEnabled_) return;
     shadowPassRanThisFrame_ = true;
+    // Diagnose flag: cache the env lookup once (it used to run per cascade).
+    static const bool dumpShadow = std::getenv("NEON_DUMP_SHADOW") != nullptr;
     // Practical (PSSM) splits over the capped shadow range: near cascade gets a
     // small slice (high texel density where the player looks) and the far
     // cascade a wide one. The renderer fades shadows out at the last split.
@@ -388,11 +390,17 @@ void ShadowSystem::RunPass(const Camera& camera, float aspect, const math::Vec3&
         // Intel FBO depth defect) fall back to painter's order, sorted far to
         // near in light space.
         backend_->SetDepthTest(depthTestedCascades_, depthTestedCascades_);
-        DrawShadowCastersSorted(lightViewProj_[i]);
+        // Cull casters against THIS cascade's light frustum. The light frustum
+        // is orthographic and already tightened to the cascade slice + scene
+        // bounds, so anything outside it cannot write a texel of this map. The
+        // main-camera frustum is deliberately not used here: a caster beside
+        // the view can still shadow the visible region.
+        const math::Frustum cascadeFrustum = math::Frustum::FromViewProjection(lightViewProj_[i]);
+        DrawShadowCastersSorted(lightViewProj_[i], &cascadeFrustum);
         // Diagnostic (NEON_DUMP_SHADOW=1): one-shot full-map dump per cascade
         // (RGBA8 packed depth, GL bottom-up rows) + the math the receivers
         // use, so a "shadow wrong" report can be reproduced offline.
-        if (std::getenv("NEON_DUMP_SHADOW") != nullptr) {
+        if (dumpShadow) {
             // Steady-state dump, and only of passes that actually consumed a
             // caster list (offscreen tool passes would pollute the counter).
             static int passCount[kShadowCascades] = {0, 0, 0};
@@ -442,7 +450,7 @@ void ShadowSystem::RunPass(const Camera& camera, float aspect, const math::Vec3&
         // Diagnostic (NEON_DUMP_SHADOW=1): histogram the cascade that was just
         // rendered so a "no shadows" report can distinguish an empty map (casters
         // missing / culled / mis-viewported) from a broken receiver projection.
-        if (i == 0 && std::getenv("NEON_DUMP_SHADOW") != nullptr) {
+        if (i == 0 && dumpShadow) {
             const int kGrid = 16;
             int hits = 0;
             float minD = 1e9f, maxD = -1e9f, sumD = 0.0f;
@@ -501,10 +509,13 @@ void ShadowSystem::BuildCasterKeys(math::AABB& sceneBounds) {
         worldBounds.min = {1e30f, 1e30f, 1e30f};
         worldBounds.max = {-1e30f, -1e30f, -1e30f};
         auto expandWorldAabb = [&](const math::Mat4& m) {
-            sceneBounds.Expand(math::TransformAABB(draw.bounds, m).min);
-            sceneBounds.Expand(math::TransformAABB(draw.bounds, m).max);
-            worldBounds.Expand(math::TransformAABB(draw.bounds, m).min);
-            worldBounds.Expand(math::TransformAABB(draw.bounds, m).max);
+            // One AABB transform feeds both the scene union and this caster's
+            // world bounds (previously TransformAABB ran four times per model).
+            const math::AABB world = math::TransformAABB(draw.bounds, m);
+            sceneBounds.Expand(world.min);
+            sceneBounds.Expand(world.max);
+            worldBounds.Expand(world.min);
+            worldBounds.Expand(world.max);
         };
         if (!draw.models.empty()) {
             for (const math::Mat4& m : draw.models) center += m.TransformPoint(draw.bounds.Center());
@@ -523,19 +534,36 @@ void ShadowSystem::BuildCasterKeys(math::AABB& sceneBounds) {
         // and erase all shadows in the scene, which is exactly the failure the
         // buckets exist to prevent.
         if (!(extent > 0.0f) || extent > 1e6f) extent = 1e9f;
-        casterKeys_.push_back({&draw, center, extentBucket(extent)});
+        casterKeys_.push_back({&draw, center, extentBucket(extent), worldBounds});
     }
 }
 
-void ShadowSystem::DrawShadowCastersSorted(const math::Mat4& lightVP) {
+void ShadowSystem::DrawShadowCastersSorted(const math::Mat4& lightVP,
+                                           const math::Frustum* lightFrustum) {
     if (casterKeys_.empty()) return;
+    auto inCascade = [&](const CasterKey& k) {
+        if (lightFrustum == nullptr) return true;
+        // Skinned poses can move limbs outside the rest-pose AABB; keep them
+        // conservatively so an animated character never loses its shadow.
+        if (!k.draw->bones.empty()) return true;
+        return lightFrustum->Intersects(k.bounds);
+    };
+    // Depth-attached cascades resolve the nearest surface per texel (GL_LESS),
+    // so draw order is irrelevant and the painter's-order sort can be skipped.
+    // Only the no-depth fallback needs the extent-bucketed far->near ordering.
+    if (depthTestedCascades_) {
+        for (const CasterKey& k : casterKeys_)
+            if (inCascade(k)) DrawShadowCaster(*k.draw, lightVP);
+        return;
+    }
     // Extract the light view (projection is ortho, translation-only per axis)
     // to sort casters by their distance along the light direction.
     const math::Mat4 lightView = lightVP;
     shadowSortKeys_.clear();
     shadowSortKeys_.reserve(casterKeys_.size());
     for (const CasterKey& k : casterKeys_)
-        shadowSortKeys_.push_back({k.draw, lightView.TransformPoint(k.center).z, k.extent});
+        if (inCascade(k))
+            shadowSortKeys_.push_back({k.draw, lightView.TransformPoint(k.center).z, k.extent});
     // NDC z grows as light-space z goes negative (ortho slope is negative), so
     // the farthest caster has the largest value; draw it first (last wins).
     //

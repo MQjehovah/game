@@ -85,6 +85,11 @@ python tools\update_fps_scenes.py  &REM 三关场景：纹理/围墙/信标塔/�
 `SetScale` 的 Z 分量拉伸到 IK 解出的骨长），手掌以握把为中心造型。
 换真实美术资产时保持文件名与朝向（muzzle/-Z、模型正面 +Z）即可无缝替换。
 
+## UI 视觉规范
+
+战术终端风格（暖黑 + 米白 + 橄榄沙色）的配色 token、字号层级、组件规则、
+页面落地与验收清单见 [`docs/fps-ui-style-guide.md`](../../docs/fps-ui-style-guide.md)。
+
 ## 结构
 
 - `assets/scenes/menu.json`：主菜单场景

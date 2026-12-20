@@ -113,13 +113,17 @@ bool ScriptRuntime::AttachOne(ecs::Entity ent, const SceneScript& s,
         loadedScripts_.insert(loadKey);
     }
 
-    scripts_.push_back({ent, s.path, host, 0, 0, false, script::Value::Tbl()});
+    scripts_.push_back({ent, s.path, host, 0, 0, false, script::Value()});
     ScriptInst& inst = scripts_.back();
+    inst.entityArg = EntityToValue(ent);
 
     // A6: the component's declared vars live on the INSTANCE now. They are
     // injected into the host globals just before each call and read back
-    // after, so entities with the same script keep independent vars.
+    // after, so entities with the same script keep independent vars. Leave
+    // `vars` nil when the component declares none: the per-call inject/read
+    // path then skips all global traffic (most scripts declare no vars).
     if (s.vars.IsObject()) {
+        inst.vars = script::Value::Tbl();
         for (const auto& kv : s.vars.Members()) {
             inst.vars.table->fields.emplace_back(kv.first, bt::JsonToValue(kv.second));
         }
@@ -143,20 +147,23 @@ void ScriptRuntime::CallEntity(script::ScriptContext& ctx, ScriptInst& inst, uin
     ctx.currentEntity = inst.ent;
     // Capture everything we need BEFORE the call: the script call below may
     // SpawnPrefab()/Despawn(), which can reallocate `scripts_` and invalidate
-    // the `inst` reference. host/path/vars are local copies so no code path
-    // touches `inst` after the call.
+    // the `inst` reference. host/ent/vars are local copies so no code path
+    // touches `inst` after the call. The path string itself is not copied on
+    // the hot path: SetCurrentScript copies it into the host before the call,
+    // and a failure re-reads it from the re-found instance below.
     script::IScriptHost* host = inst.host;
-    const std::string path = inst.path;
     const ecs::Entity ent = inst.ent;
-    host->SetCurrentScript(path);
+    host->SetCurrentScript(inst.path);
     // A6: inject this instance's declared vars before the call and save them
     // back after, giving per-entity isolation over the shared global namespace.
     // The vars Value is copied up front: the copy shares the same heap table
     // (Value holds a shared_ptr), so writes through the copy still reach the
     // (possibly relocated) instance's vars.
-    const script::Value vars = inst.vars; // shared_ptr copy: same table
-    const bool hasVars = vars.type == script::Value::Type::Table && vars.table;
+    const bool hasVars = inst.vars.type == script::Value::Type::Table && inst.vars.table &&
+                         !inst.vars.table->fields.empty();
+    script::Value vars;
     if (hasVars) {
+        vars = inst.vars; // shared_ptr copy: same table
         for (const auto& kv : vars.table->fields) host->SetGlobal(kv.first, kv.second);
     }
     const auto res = host->CallCaptured(handle, args);
@@ -171,16 +178,19 @@ void ScriptRuntime::CallEntity(script::ScriptContext& ctx, ScriptInst& inst, uin
     // once-per-instance error-log dedup without touching the stale reference.
     if (!res.Ok()) {
         bool logged = false;
+        std::string failedPath;
         for (auto& e : scripts_) {
             if (e.ent == ent) {
                 if (e.errorLogged) logged = true;
                 e.errorLogged = true;
+                failedPath = e.path; // copy only on the cold error path
                 break;
             }
         }
         if (!logged) {
             NEON_LOG_CAT(neon::core::LogCategory::Script, neon::core::LogLevel::Error,
-                         "runtime: script '%s' %s() failed: %s", path.c_str(), fn,
+                         "runtime: script '%s' %s() failed: %s",
+                         failedPath.empty() ? "<despawned>" : failedPath.c_str(), fn,
                          host->LastError().message.c_str());
         }
     }
@@ -234,12 +244,18 @@ void ScriptRuntime::Tick(float dt, ecs::World& world, script::ScriptContext& ctx
     // ScriptInst entries into scripts_ mid-loop; an iterator would be
     // invalidated. New instances are processed in the same tick, which is
     // the expected "spawned this frame acts this frame" semantics.
+    // Reuse one args vector and each instance's cached entity handle table:
+    // the old path allocated a vector + a Lua table per script per frame.
+    std::vector<script::Value> args;
+    args.reserve(2);
     for (size_t si = 0; si < scripts_.size(); ++si) {
         ScriptInst& inst = scripts_[si];
         if (!world.Alive(inst.ent)) continue;
         if (inst.onUpdate == 0) continue; // this chunk defines no on_update
-        CallEntity(ctx, inst, inst.onUpdate, "on_update",
-                   {EntityToValue(inst.ent), script::Value::Num(dt)});
+        args.clear();
+        args.push_back(inst.entityArg);
+        args.push_back(script::Value::Num(dt));
+        CallEntity(ctx, inst, inst.onUpdate, "on_update", args);
     }
 }
 

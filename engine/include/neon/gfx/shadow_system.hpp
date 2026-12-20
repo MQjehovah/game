@@ -65,6 +65,7 @@ public:
         const ShadowDraw* draw;
         math::Vec3 center;
         float extent; // already bucketed (log2 of world extent)
+        math::AABB bounds; // world-space AABB, used for per-cascade frustum culling
     };
 
     ShadowSystem() = default;
@@ -151,7 +152,8 @@ private:
     // Computes the per-caster world centre + extent bucket once and expands
     // `sceneBounds` (union of caster world AABBs) in the same pass.
     void BuildCasterKeys(math::AABB& sceneBounds);
-    void DrawShadowCastersSorted(const math::Mat4& lightVP);
+    void DrawShadowCastersSorted(const math::Mat4& lightVP,
+                                 const math::Frustum* lightFrustum = nullptr);
     void RunPointShadowPass(const math::Vec3* pointPos, const float* pointRadius, int pointCount);
     void DrawPointShadowCastersSorted(int lightIndex, const math::Vec3& lightPos, float range);
     void DrawPointShadowCaster(const ShadowDraw& draw, const math::Mat4& lightVP,

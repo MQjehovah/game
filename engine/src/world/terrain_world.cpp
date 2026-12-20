@@ -25,10 +25,11 @@ constexpr float kCampOuter = 110.0f;
 
 TerrainWorld::TerrainWorld(TerrainWorldConfig config) : config_(std::move(config)) {}
 
-float TerrainWorld::RawHeight(float x, float z) const {
+float TerrainWorld::RawHeightWithWeights(float x, float z, BiomeWeights* outWeights) const {
     const uint32_t s = config_.seed;
     const float bs = config_.biomeScale;
     const BiomeWeights w = SampleBiomeWeights(x, z, s);
+    if (outWeights) *outWeights = w;
 
     // Grassland: gentle rolling hills.
     const float grass = 6.0f * Fbm2D(x * bs * 3.0f, z * bs * 3.0f, s + 11u, 4, 2.0f, 0.5f);
@@ -60,8 +61,12 @@ float TerrainWorld::RawHeight(float x, float z) const {
     return h;
 }
 
-float TerrainWorld::Height(float x, float z) const {
-    float h = RawHeight(x, z);
+float TerrainWorld::RawHeight(float x, float z) const {
+    return RawHeightWithWeights(x, z, nullptr);
+}
+
+float TerrainWorld::HeightAndWeights(float x, float z, BiomeWeights* outWeights) const {
+    float h = RawHeightWithWeights(x, z, outWeights);
     if (config_.features.roads.empty() && config_.features.pads.empty()) return h;
 
     const FlattenSample f = SampleFlattening(
@@ -69,6 +74,10 @@ float TerrainWorld::Height(float x, float z) const {
         [this](float fx, float fz) { return RawHeight(fx, fz); });
     if (f.weight > 0.0f) h = h * (1.0f - f.weight) + f.height * f.weight;
     return h;
+}
+
+float TerrainWorld::Height(float x, float z) const {
+    return HeightAndWeights(x, z, nullptr);
 }
 
 float TerrainWorld::SurfaceHeight(float x, float z) const {

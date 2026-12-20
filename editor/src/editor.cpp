@@ -1,5 +1,6 @@
 #include "editor.hpp"
 #include "editor_util.hpp"
+#include "neon/core/profiler.hpp"
 #include "panels/scene_panel.hpp"
 #include "panels/asset_panel.hpp"
 #include "panels/inspector_panel.hpp"
@@ -781,6 +782,12 @@ void EditorApp::OnShutdown() {
                      "BENCH-SUMMARY frames=%llu avgMs=%.2f maxMs=%.2f",
                      static_cast<unsigned long long>(benchFrames_),
                      benchFrameMsSum_ / static_cast<float>(benchFrames_), benchFrameMsMax_);
+        // Per-scope breakdown from the most recent frame so a regression can
+        // be attributed without attaching a profiler (runtime.tick/draw/etc).
+        const std::string profile = core::Profiler::Get().Report(1);
+        if (!profile.empty())
+            NEON_LOG_CAT(core::LogCategory::Core, core::LogLevel::Info, "BENCH-PROFILE %s",
+                         profile.c_str());
     }
     gfx::ImGuiNeon_Shutdown();
     renderer_.Shutdown();
