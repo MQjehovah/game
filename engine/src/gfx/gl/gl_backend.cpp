@@ -120,6 +120,12 @@ struct Program {
         uint32_t hash = 0; // 0 = empty
         gl::GLint loc = -1;
         std::string name;
+        // Last uploaded value for this slot: GL uniform calls are skipped when
+        // the same value is set again (many material defaults are identical
+        // across draws). type: 0 none, 1 f, 2 vec2, 3 vec3, 4 vec4, 5 int, 6 mat4.
+        uint8_t cachedType = 0;
+        int cachedInt = 0;
+        float cachedFloats[16] = {};
     };
     std::vector<UniformSlot> uniformSlots;
     uint32_t uniformCount = 0;
@@ -1098,9 +1104,12 @@ public:
     }
 
     void SetUniformMat4(const char* name, const math::Mat4& value) override {
-        gl::GLint loc = GetUniformLocation(currentShader_, name);
+        Program::UniformSlot& slot = GetUniformSlot(currentShader_, name);
+        if (slot.loc < 0) return;
+        if (UniformCacheMatches(slot, 6, value.Data(), 16)) return;
         // Mat4 is row-major; GL expects column-major with transpose=GL_FALSE.
-        if (loc >= 0) gl::GetGL().UniformMatrix4fv(loc, 1, 1, value.Data());
+        gl::GetGL().UniformMatrix4fv(slot.loc, 1, 1, value.Data());
+        CacheUniform(slot, 6, value.Data(), 16);
         CheckError(name);
     }
 
@@ -1118,32 +1127,51 @@ public:
     }
 
     void SetUniformVec4(const char* name, const math::Vec4& value) override {
-        gl::GLint loc = GetUniformLocation(currentShader_, name);
-        if (loc >= 0) gl::GetGL().Uniform4f(loc, value.x, value.y, value.z, value.w);
+        Program::UniformSlot& slot = GetUniformSlot(currentShader_, name);
+        if (slot.loc < 0) return;
+        const float v[4] = {value.x, value.y, value.z, value.w};
+        if (UniformCacheMatches(slot, 4, v, 4)) return;
+        gl::GetGL().Uniform4f(slot.loc, value.x, value.y, value.z, value.w);
+        CacheUniform(slot, 4, v, 4);
         CheckError(name);
     }
 
     void SetUniformVec3(const char* name, const math::Vec3& value) override {
-        gl::GLint loc = GetUniformLocation(currentShader_, name);
-        if (loc >= 0) gl::GetGL().Uniform3f(loc, value.x, value.y, value.z);
+        Program::UniformSlot& slot = GetUniformSlot(currentShader_, name);
+        if (slot.loc < 0) return;
+        const float v[3] = {value.x, value.y, value.z};
+        if (UniformCacheMatches(slot, 3, v, 3)) return;
+        gl::GetGL().Uniform3f(slot.loc, value.x, value.y, value.z);
+        CacheUniform(slot, 3, v, 3);
         CheckError(name);
     }
 
     void SetUniformFloat(const char* name, float value) override {
-        gl::GLint loc = GetUniformLocation(currentShader_, name);
-        if (loc >= 0) gl::GetGL().Uniform1f(loc, value);
+        Program::UniformSlot& slot = GetUniformSlot(currentShader_, name);
+        if (slot.loc < 0) return;
+        if (UniformCacheMatches(slot, 1, &value, 1)) return;
+        gl::GetGL().Uniform1f(slot.loc, value);
+        CacheUniform(slot, 1, &value, 1);
         CheckError(name);
     }
 
     void SetUniformVec2(const char* name, const math::Vec2& value) override {
-        gl::GLint loc = GetUniformLocation(currentShader_, name);
-        if (loc >= 0) gl::GetGL().Uniform2f(loc, value.x, value.y);
+        Program::UniformSlot& slot = GetUniformSlot(currentShader_, name);
+        if (slot.loc < 0) return;
+        const float v[2] = {value.x, value.y};
+        if (UniformCacheMatches(slot, 2, v, 2)) return;
+        gl::GetGL().Uniform2f(slot.loc, value.x, value.y);
+        CacheUniform(slot, 2, v, 2);
         CheckError(name);
     }
 
     void SetUniformInt(const char* name, int value) override {
-        gl::GLint loc = GetUniformLocation(currentShader_, name);
-        if (loc >= 0) gl::GetGL().Uniform1i(loc, value);
+        Program::UniformSlot& slot = GetUniformSlot(currentShader_, name);
+        if (slot.loc < 0) return;
+        if (slot.cachedType == 5 && slot.cachedInt == value) return;
+        gl::GetGL().Uniform1i(slot.loc, value);
+        slot.cachedType = 5;
+        slot.cachedInt = value;
         CheckError(name);
     }
 
@@ -1438,25 +1466,45 @@ private:
             if (s.hash != 0) InsertUniformSlot(prog, s.hash, s.name.c_str(), s.loc);
     }
 
-    gl::GLint GetUniformLocation(ShaderHandle shader, const char* name) {
+    Program::UniformSlot& GetUniformSlot(ShaderHandle shader, const char* name) {
         Program& prog = const_cast<Program&>(GetProgram(shader));
         if (prog.uniformSlots.empty()) GrowUniformTable(prog);
+        // Grow BEFORE insertion so the returned slot reference stays valid.
+        if ((prog.uniformCount + 1u) * 10u > prog.uniformSlots.size() * 7u)
+            GrowUniformTable(prog);
         const uint32_t h = HashUniformName(name);
         const size_t mask = prog.uniformSlots.size() - 1;
         size_t idx = h & mask;
         while (prog.uniformSlots[idx].hash != 0) {
-            const Program::UniformSlot& slot = prog.uniformSlots[idx];
-            if (slot.hash == h && slot.name == name) return slot.loc;
+            if (prog.uniformSlots[idx].hash == h && prog.uniformSlots[idx].name == name)
+                return prog.uniformSlots[idx];
             idx = (idx + 1) & mask;
         }
         const gl::GLint loc = gl::GetGL().GetUniformLocation(prog.id, name);
-        prog.uniformSlots[idx].hash = h;
-        prog.uniformSlots[idx].loc = loc;
-        prog.uniformSlots[idx].name.assign(name);
+        Program::UniformSlot& slot = prog.uniformSlots[idx];
+        slot.hash = h;
+        slot.loc = loc;
+        slot.name.assign(name);
         ++prog.uniformCount;
-        // Keep the load factor <= ~0.7; grow after insertion (idx is now live).
-        if (prog.uniformCount * 10u > prog.uniformSlots.size() * 7u) GrowUniformTable(prog);
-        return loc;
+        return slot;
+    }
+
+    gl::GLint GetUniformLocation(ShaderHandle shader, const char* name) {
+        return GetUniformSlot(shader, name).loc;
+    }
+
+    // True when the cached value stored in `slot` already equals `values`.
+    static bool UniformCacheMatches(const Program::UniformSlot& slot, uint8_t type,
+                                    const float* values, int count) {
+        return slot.cachedType == type &&
+               std::memcmp(slot.cachedFloats, values,
+                           static_cast<size_t>(count) * sizeof(float)) == 0;
+    }
+
+    static void CacheUniform(Program::UniformSlot& slot, uint8_t type, const float* values,
+                             int count) {
+        slot.cachedType = type;
+        std::memcpy(slot.cachedFloats, values, static_cast<size_t>(count) * sizeof(float));
     }
 
     platform::IWindow* window_ = nullptr;

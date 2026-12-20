@@ -160,6 +160,8 @@
 - **2026-12-21 引擎 + 编辑器批**：资产面板名称搜索（列表/网格，大小写不敏感）；
   `Profiler::InternProfileName` 改 string_view 索引，消除每次 AddTiming 的字符串堆分配；
   单测 869/869。
+- **2026-12-21 GL uniform 值缓存**：`UniformSlot` 缓存最近上传值，相同值跳过 glUniform*；
+  RV 180 帧 avg 13.16 ms、稳态 7.33 ms、draw.main 约 2.0 ms；单测 869/869。
 
 ---
 

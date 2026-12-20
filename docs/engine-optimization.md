@@ -125,6 +125,14 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.2h 本轮新增：GL uniform 值缓存
+
+- GL `Program::UniformSlot` 增加最近上传值缓存（float/vec2/vec3/vec4/int/mat4）；
+  连续 draw 设置相同 uniform 值时跳过 `glUniform*` 调用。
+- 缓存按 program+slot 存储，随 `DestroyShader` 清空；`UseShader` 切换无需失效。
+- 最新 RV 180 帧 bench：avg **13.16 ms**、稳态 **7.33 ms**；`draw.main` **约 2.0 ms**；
+  单测 869/869。
+
 ### 2.2g 本轮新增：Profiler 名称驻留零分配
 
 - `core/profiler.cpp` 的 `InternProfileName` 索引改为 `unordered_map<string_view, size_t>`
