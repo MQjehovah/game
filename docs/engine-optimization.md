@@ -125,6 +125,17 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.2e 本轮新增：uniform 扁平缓存 + 动画绑定缓存
+
+- GL `Program` 的 uniform location 缓存从 `unordered_map<string,int>` 改为
+  open-addressing 扁平表（FNV-1a 哈希 + 空槽探测，负载 >0.7 时翻倍），
+  `GetUniformLocation` 不再做 thread-local string 拷贝 / 节点跳转；
+  每 draw 约 30 次 uniform 绑定因此走更短路径。
+- `AnimationSystem::State` 缓存 `ModelBinding*`（`unordered_map` 节点指针在 rehash 后
+  仍稳定），`Tick` 不再为每个动画实体做一次 `bindings_.find(key)`。
+- 最新 RV 180 帧 bench：avg **13.9–14.3 ms**、稳态单帧 **7.56 ms**；
+  `draw.main` 约 2.1–2.25 ms；单测 869/869。
+
 ### 2.2d 本轮新增：GL 句柄表与批量键缓存
 
 - `gl_backend.cpp` 的 `shaders_` / `textures_` 从 `unordered_map` 改为按 handle 索引的

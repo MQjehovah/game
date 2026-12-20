@@ -35,6 +35,7 @@ const anim::AnimationClip* FindClip(const std::vector<anim::AnimationClip>& clip
 void AnimationSystem::InitState(uint64_t key, const ModelBinding& binding,
                                 const OverrideSpec& ov) {
     State st;
+    st.binding = &(bindings_[key] = binding);
     st.animHasOverride = ov.active;
     if (ov.active) {
         st.animName = ov.clip;
@@ -45,7 +46,6 @@ void AnimationSystem::InitState(uint64_t key, const ModelBinding& binding,
         // pose), exactly like the historical BuildDrawList -> TickAnimations path.
     }
     states_[key] = std::move(st);
-    bindings_[key] = binding;
 }
 
 void AnimationSystem::SyncOverride(uint64_t key, const OverrideSpec& ov) {
@@ -161,10 +161,9 @@ void AnimationSystem::SetBlendParam(uint64_t key, float t) {
 void AnimationSystem::Tick(float dt) {
     for (auto& kv : states_) {
         State& st = kv.second;
-        auto bit = bindings_.find(kv.first);
-        if (bit == bindings_.end() || !bit->second.model || !bit->second.model->Valid())
-            continue;
-        SkinnedModel* skinned = bit->second.model;
+        const ModelBinding* binding = st.binding;
+        if (!binding || !binding->model || !binding->model->Valid()) continue;
+        SkinnedModel* skinned = binding->model;
         // B3 BlendSpace1D: advance shared time (wrap in the shorter clip) and
         // continue — the pose is computed in PoseFor from the two blend clips.
         if (st.blendActive && st.blendClipA && st.blendClipB) {

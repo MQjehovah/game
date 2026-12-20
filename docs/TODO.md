@@ -151,6 +151,9 @@
 - **2026-12-20 引擎优化批（GL 后端热路径）**：GL `shaders_`/`textures_` 改 dense vector
   （每 draw 的 GetUniformLocation / BindTexture 去 hash）；`DrawItem` 缓存批量材质 hash；
   RV 180 帧 avg 14.36 ms；单测 869/869。
+- **2026-12-20 引擎优化批（uniform / 动画）**：GL uniform location 缓存改 open-addressing
+  扁平表；`AnimationSystem::State` 缓存 `ModelBinding*` 省去每动画实体每帧 map 查找；
+  RV 180 帧 avg 13.9–14.3 ms、稳态 7.56 ms；单测 869/869。
 
 ---
 

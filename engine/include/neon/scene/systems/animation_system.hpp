@@ -32,9 +32,14 @@ namespace neon::scene {
 
 class AnimationSystem {
 public:
+    struct ModelBinding;
     // Per-entity animation state (the fields moved out of DrawItem). Unlike a
     // DrawItem this is pure simulation/pose state with no render references.
     struct State {
+        // Cached pointer to this entity's entry in bindings_ (unordered_map
+        // node pointers stay valid across rehash). Tick uses it instead of a
+        // bindings_.find(key) hash lookup per animated entity per frame.
+        const ModelBinding* binding = nullptr;
         const anim::AnimationClip* animClip = nullptr; // resolved clip ptr
         std::string animName;                          // requested name (substring)
         bool animLoop = true;

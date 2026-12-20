@@ -113,7 +113,16 @@ void CheckError(const char* where) {
 
 struct Program {
     gl::GLuint id = 0;
-    std::unordered_map<std::string, gl::GLint> uniforms;
+    // Open-addressing uniform-location cache (power-of-two slots). The same
+    // names are looked up for every draw (~30 per draw); a flat table avoids
+    // std::unordered_map node chasing and the thread-local key string copy.
+    struct UniformSlot {
+        uint32_t hash = 0; // 0 = empty
+        gl::GLint loc = -1;
+        std::string name;
+    };
+    std::vector<UniformSlot> uniformSlots;
+    uint32_t uniformCount = 0;
 };
 
 struct GLMesh {
@@ -1398,17 +1407,55 @@ private:
         textures_[id] = tex;
     }
 
+    static uint32_t HashUniformName(const char* name) {
+        uint32_t h = 2166136261u;
+        for (const unsigned char* p = reinterpret_cast<const unsigned char*>(name); *p; ++p) {
+            h ^= *p;
+            h *= 16777619u;
+        }
+        return h != 0 ? h : 1u; // 0 marks an empty slot
+    }
+
+    static void InsertUniformSlot(Program& prog, uint32_t hash, const char* name,
+                                  gl::GLint loc) {
+        const size_t mask = prog.uniformSlots.size() - 1;
+        size_t idx = hash & mask;
+        while (prog.uniformSlots[idx].hash != 0) idx = (idx + 1) & mask;
+        Program::UniformSlot& slot = prog.uniformSlots[idx];
+        slot.hash = hash;
+        slot.loc = loc;
+        slot.name.assign(name);
+        ++prog.uniformCount;
+    }
+
+    static void GrowUniformTable(Program& prog) {
+        const size_t newCap = prog.uniformSlots.empty() ? 64 : prog.uniformSlots.size() * 2;
+        std::vector<Program::UniformSlot> old = std::move(prog.uniformSlots);
+        prog.uniformSlots.clear();
+        prog.uniformSlots.resize(newCap);
+        prog.uniformCount = 0;
+        for (const Program::UniformSlot& s : old)
+            if (s.hash != 0) InsertUniformSlot(prog, s.hash, s.name.c_str(), s.loc);
+    }
+
     gl::GLint GetUniformLocation(ShaderHandle shader, const char* name) {
         Program& prog = const_cast<Program&>(GetProgram(shader));
-        // B2: the same uniform names repeat every draw; reuse a thread-local
-        // key so the map lookup stops heap-allocating a temporary std::string
-        // per call (capacity warms up after the first use).
-        static thread_local std::string tlKey;
-        tlKey.assign(name);
-        auto it = prog.uniforms.find(tlKey);
-        if (it != prog.uniforms.end()) return it->second;
-        gl::GLint loc = gl::GetGL().GetUniformLocation(prog.id, name);
-        prog.uniforms.emplace(tlKey, loc);
+        if (prog.uniformSlots.empty()) GrowUniformTable(prog);
+        const uint32_t h = HashUniformName(name);
+        const size_t mask = prog.uniformSlots.size() - 1;
+        size_t idx = h & mask;
+        while (prog.uniformSlots[idx].hash != 0) {
+            const Program::UniformSlot& slot = prog.uniformSlots[idx];
+            if (slot.hash == h && slot.name == name) return slot.loc;
+            idx = (idx + 1) & mask;
+        }
+        const gl::GLint loc = gl::GetGL().GetUniformLocation(prog.id, name);
+        prog.uniformSlots[idx].hash = h;
+        prog.uniformSlots[idx].loc = loc;
+        prog.uniformSlots[idx].name.assign(name);
+        ++prog.uniformCount;
+        // Keep the load factor <= ~0.7; grow after insertion (idx is now live).
+        if (prog.uniformCount * 10u > prog.uniformSlots.size() * 7u) GrowUniformTable(prog);
         return loc;
     }
 
