@@ -174,6 +174,8 @@
   “脚本耗时（EMA，前 8）”；单测 869/869、编辑器 smoke 0 失败。
 - **2026-12-21 Profiler 环形缓冲 O(1)**：满 512 帧后覆盖最旧样本不再 memmove；
   新增 `Recent(n)`，性能面板改用最近 120 帧；单测 869/869。
+- **2026-12-21 编辑器撤销覆盖**：灯光 / 环境全部 inspector 控件接入
+  `EditLightCommand` / `EditEnvironmentCommand` 并支持拖动合并；smoke 0 失败。
 
 ---
 

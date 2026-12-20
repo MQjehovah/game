@@ -245,6 +245,7 @@ void InspectorPanel::Draw(EditorContext& ctx) {
         }
         }
         if (e.hasLight) {
+            const scene::SceneLight oldLight = e.light;
             if (ImGui::CollapsingHeader("光源##light", ImGuiTreeNodeFlags_DefaultOpen)) {
                 static const char* kLt[] = {"方向光", "点光源"};
                 const int typeIdx = e.light.type == "point" ? 1 : 0;
@@ -270,8 +271,13 @@ void InspectorPanel::Draw(EditorContext& ctx) {
                 }
                 ImGui::Separator();
             }
+            if (!SameSceneLight(oldLight, e.light)) {
+                history.Push(std::make_unique<EditLightCommand>(&entities, selected, oldLight,
+                                                                e.light));
+            }
         }
         if (e.hasEnvironment) {
+            const scene::SceneEnvironment oldEnv = e.environment;
             if (ImGui::CollapsingHeader("环境 / 天空盒##environment", ImGuiTreeNodeFlags_DefaultOpen)) {
                 float amb[4] = {e.environment.ambientColor.r, e.environment.ambientColor.g,
                                 e.environment.ambientColor.b, e.environment.ambientColor.a};
@@ -348,6 +354,10 @@ void InspectorPanel::Draw(EditorContext& ctx) {
                     sceneDirty = true;
                 }
                 ImGui::Separator();
+            }
+            if (!SameSceneEnvironment(oldEnv, e.environment)) {
+                history.Push(std::make_unique<EditEnvironmentCommand>(&entities, selected, oldEnv,
+                                                                      e.environment));
             }
         }
         // 网格 (MeshRenderer-like): mesh key + material + textures in one

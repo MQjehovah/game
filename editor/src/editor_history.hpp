@@ -858,6 +858,80 @@ private:
 
 // G5-4-4(椤?): replaces a whole entity (used by "閲嶇疆涓洪鍒朵綋" 鈥?reverting an
 // instance's component overrides back to the prefab template).
+// Light / environment component edits: snapshots taken before the inspector
+// header are compared after the widgets run, so every control in the block is
+// covered by the undo stack without wrapping each individual widget.
+inline bool SameColor(const gfx::Color& a, const gfx::Color& b) {
+    return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+}
+inline bool SameSceneLight(const scene::SceneLight& a, const scene::SceneLight& b) {
+    return a.type == b.type && a.sunDir.x == b.sunDir.x && a.sunDir.y == b.sunDir.y &&
+           a.sunDir.z == b.sunDir.z && SameColor(a.color, b.color) &&
+           a.intensity == b.intensity && a.radius == b.radius &&
+           a.ambientStrength == b.ambientStrength && a.spotDir.x == b.spotDir.x &&
+           a.spotDir.y == b.spotDir.y && a.spotDir.z == b.spotDir.z &&
+           a.spotAngle == b.spotAngle && a.spotSoftness == b.spotSoftness &&
+           a.skyTexture == b.skyTexture && a.useAtmosphere == b.useAtmosphere &&
+           a.skybox == b.skybox && SameColor(a.skyTop, b.skyTop) &&
+           SameColor(a.skyHorizon, b.skyHorizon) && SameColor(a.fogColor, b.fogColor) &&
+           a.fogNear == b.fogNear && a.fogFar == b.fogFar && a.exposure == b.exposure;
+}
+inline bool SameSceneEnvironment(const scene::SceneEnvironment& a,
+                                 const scene::SceneEnvironment& b) {
+    return SameColor(a.ambientColor, b.ambientColor) &&
+           a.ambientStrength == b.ambientStrength && a.skyTexture == b.skyTexture &&
+           a.useAtmosphere == b.useAtmosphere && a.skybox == b.skybox &&
+           SameColor(a.skyTop, b.skyTop) && SameColor(a.skyHorizon, b.skyHorizon) &&
+           SameColor(a.fogColor, b.fogColor) && a.fogNear == b.fogNear &&
+           a.fogFar == b.fogFar && a.exposure == b.exposure && a.resource == b.resource;
+}
+
+class EditLightCommand : public Command {
+public:
+    EditLightCommand(std::vector<SceneEntity>* entities, int index, scene::SceneLight oldValue,
+                     scene::SceneLight newValue)
+        : entities_(entities), index_(index), old_(std::move(oldValue)),
+          new_(std::move(newValue)) {}
+    void Apply() override { (*entities_)[static_cast<size_t>(index_)].light = new_; }
+    void Undo() override { (*entities_)[static_cast<size_t>(index_)].light = old_; }
+    bool Merge(const Command& incoming) override {
+        const auto* other = dynamic_cast<const EditLightCommand*>(&incoming);
+        if (!other || other->entities_ != entities_ || other->index_ != index_) return false;
+        new_ = other->new_;
+        return true;
+    }
+    bool IsNoop() const override { return SameSceneLight(old_, new_); }
+
+private:
+    std::vector<SceneEntity>* entities_;
+    int index_;
+    scene::SceneLight old_;
+    scene::SceneLight new_;
+};
+
+class EditEnvironmentCommand : public Command {
+public:
+    EditEnvironmentCommand(std::vector<SceneEntity>* entities, int index,
+                           scene::SceneEnvironment oldValue, scene::SceneEnvironment newValue)
+        : entities_(entities), index_(index), old_(std::move(oldValue)),
+          new_(std::move(newValue)) {}
+    void Apply() override { (*entities_)[static_cast<size_t>(index_)].environment = new_; }
+    void Undo() override { (*entities_)[static_cast<size_t>(index_)].environment = old_; }
+    bool Merge(const Command& incoming) override {
+        const auto* other = dynamic_cast<const EditEnvironmentCommand*>(&incoming);
+        if (!other || other->entities_ != entities_ || other->index_ != index_) return false;
+        new_ = other->new_;
+        return true;
+    }
+    bool IsNoop() const override { return SameSceneEnvironment(old_, new_); }
+
+private:
+    std::vector<SceneEntity>* entities_;
+    int index_;
+    scene::SceneEnvironment old_;
+    scene::SceneEnvironment new_;
+};
+
 class ReplaceEntityCommand : public Command {
 public:
     ReplaceEntityCommand(std::vector<SceneEntity>* entities, int index, SceneEntity newEntity)

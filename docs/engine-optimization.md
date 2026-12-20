@@ -125,6 +125,13 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.2n 本轮新增：灯光/环境编辑撤销覆盖
+
+- `EditLightCommand` / `EditEnvironmentCommand`：inspector 在“光源”和“环境 / 天空盒”
+  区域渲染前抓取组件快照，渲染后比较并推入撤销栈；同一区域连续拖动通过 `Merge`
+  合并为一个撤销步骤（覆盖类型、方向、强度、颜色、雾、曝光、HDRI 路径等全部控件）。
+- 单测 869/869、编辑器 smoke 0 失败。
+
 ### 2.2m 本轮新增：Profiler 环形缓冲 O(1) 写入
 
 - `Profiler` 内部改为真正的环形缓冲（`head_` + 计数），满 512 帧后 `PushSample`
