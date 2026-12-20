@@ -553,6 +553,9 @@ private:
         viewCam_ = v;
         editMode_ = (v == ViewCam::Front) ? EditMode::Scene2D : EditMode::Scene3D;
     }
+    // F shortcut: frame the selected entity in the active viewport camera
+    // (orbit target + distance for perspective, ortho half-height for presets).
+    void FocusSelected();
     struct Pvz2DCell {
         int row = 0;
         int col = 0;

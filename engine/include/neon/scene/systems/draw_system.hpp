@@ -305,6 +305,10 @@ private:
     // Sprite sort scratch (reused instead of a fresh allocation every frame).
     std::vector<size_t> drawOrder_;
     std::vector<DrawSortKey> drawSortKeys_;
+    // Per-frame scratch reused instead of heap-allocated inside Draw():
+    // HUD anchor entity list and the skinned pose cache (both were locals).
+    std::vector<std::pair<ecs::Entity, math::Vec3>> anchorEnts_;
+    std::unordered_map<uint64_t, std::vector<math::Mat4>> poseCache_;
     // Instanced-batch lookup: hash(mesh + material) -> open batch indices. The
     // previous linear scan over every open batch was O(batches) per item (the
     // Rift map alone has hundreds of distinct materials).

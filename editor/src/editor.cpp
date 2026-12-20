@@ -1639,6 +1639,13 @@ void EditorApp::OnEvent(const platform::InputEvent& event) {
         !gfx::ImGuiNeon_WantCaptureKeyboard()) {
         SetViewCam(static_cast<ViewCam>((static_cast<int>(viewCam_) + 1) % 3));
     }
+    // F frames the selected entity (standard scene-editor focus shortcut).
+    if (event.type == platform::InputEvent::Type::KeyDown && event.key == platform::Key::F &&
+        !gfx::ImGuiNeon_WantCaptureKeyboard() && !playActive_ &&
+        !(Input() && Input()->IsDown(platform::Key::Control))) {
+        FocusSelected();
+        return;
+    }
     if (event.type == platform::InputEvent::Type::TextInput) {
         pendingText_ += event.text;
     }

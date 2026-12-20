@@ -8,6 +8,10 @@
 #include "editor.hpp"
 #include "imgui.h"
 #include "neon/core/mem_stats.hpp"
+#include "neon/core/profiler.hpp"
+
+#include <algorithm>
+#include <vector>
 
 namespace neon::editor {
 
@@ -63,6 +67,66 @@ void ProfilerPanel::Draw(EditorContext& ctx) {
             wrapped[i] = ctx.profiler->ms[(ctx.profiler->msHead + i) % ProfilerState::kSamples];
         ImGui::PlotLines("##frame_ms", wrapped, ProfilerState::kSamples, 0, "帧时间 (ms)",
                          0.0f, 40.0f, ImVec2(-1.0f, 88.0f));
+
+        // Per-scope breakdown over the most recent Profiler frames: shows which
+        // engine stage (runtime scripts/tick, draw setup/main/terrain, post)
+        // dominates without switching to an external sampling profiler.
+        ImGui::Separator();
+        const auto& ring = core::Profiler::Get().Ring();
+        const size_t window = std::min<size_t>(ring.size(), 120);
+        ImGui::Text("阶段耗时（最近 %zu 帧）", window);
+        struct StageRow {
+            const char* name = nullptr;
+            double avg = 0.0;
+            double max = 0.0;
+            double last = 0.0;
+        };
+        std::vector<StageRow> rows;
+        if (window > 0) {
+            for (size_t fi = ring.size() - window; fi < ring.size(); ++fi) {
+                const core::Profiler::Sample& sample = ring[fi];
+                for (int k = 0; k < sample.slotCount; ++k) {
+                    const char* name = sample.slots[k].name;
+                    if (!name) continue;
+                    StageRow* row = nullptr;
+                    for (StageRow& r : rows)
+                        if (r.name == name) { row = &r; break; }
+                    if (!row) {
+                        rows.push_back({name, 0.0, 0.0, 0.0});
+                        row = &rows.back();
+                    }
+                    row->avg += sample.slots[k].ms;
+                    row->max = std::max(row->max, sample.slots[k].ms);
+                    row->last = sample.slots[k].ms;
+                }
+            }
+            for (StageRow& r : rows) r.avg /= static_cast<double>(window);
+            std::sort(rows.begin(), rows.end(),
+                      [](const StageRow& a, const StageRow& b) { return a.avg > b.avg; });
+        }
+        if (rows.empty()) {
+            ImGui::TextDisabled("暂无采样（播放或操作视图后出现）");
+        } else if (ImGui::BeginTable("##stage_breakdown", 4,
+                                     ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+                                         ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn("阶段", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("平均 ms", ImGuiTableColumnFlags_WidthFixed, 64.0f);
+            ImGui::TableSetupColumn("峰值 ms", ImGuiTableColumnFlags_WidthFixed, 64.0f);
+            ImGui::TableSetupColumn("最近 ms", ImGuiTableColumnFlags_WidthFixed, 64.0f);
+            ImGui::TableHeadersRow();
+            for (const StageRow& r : rows) {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::TextUnformatted(r.name);
+                ImGui::TableSetColumnIndex(1);
+                ImGui::Text("%.3f", r.avg);
+                ImGui::TableSetColumnIndex(2);
+                ImGui::Text("%.3f", r.max);
+                ImGui::TableSetColumnIndex(3);
+                ImGui::Text("%.3f", r.last);
+            }
+            ImGui::EndTable();
+        }
         *ctx.profilerDrawn = true;
     }
     ImGui::End();

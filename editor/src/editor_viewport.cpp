@@ -31,6 +31,18 @@ void EditorApp::BindDock2DMapping(bool designFit, float aspect) {
         renderer_.Set2DViewportPixels(vp.x, vp.y);
 }
 
+void EditorApp::FocusSelected() {
+    if (selected_ < 0 || static_cast<size_t>(selected_) >= entities_.size()) return;
+    const SceneEntity& e = entities_[static_cast<size_t>(selected_)];
+    const float extent = std::max(std::max(e.scale.x, e.scale.y),
+                                  std::max(e.scale.z, 0.5f));
+    camTarget_ = e.pos;
+    camDist_ = std::min(80.0f, std::max(4.0f, extent * 3.0f + 2.0f));
+    orthoSize_ = std::min(120.0f, std::max(3.0f, extent * 1.5f + 1.0f));
+    cameraUserAdjusted_ = true;
+    NEON_LOG_INFO("Editor: framed '%s' (dist=%.1f)", e.name.c_str(), camDist_);
+}
+
 EditorApp::DockViewportScope::DockViewportScope(EditorApp& app, bool designFit, bool sceneVp,
                                                 float aspect)
     : app_(app), sceneVp_(sceneVp) {

@@ -1638,16 +1638,17 @@ void DrawSystem::Draw(gfx::Renderer& renderer, const gfx::Camera& camera, const 
     drawLap("draw.build");
     // B7: compute each skinned entity's pose ONCE per frame and reuse it in the
     // HUD anchor pass and the main draw loop (each used to call PoseFor, which
-    // samples every animation curve + builds every bone matrix).
-    std::unordered_map<uint64_t, std::vector<math::Mat4>> poseCache;
+    // samples every animation curve + builds every bone matrix). Scratch is a
+    // member so its buckets/entries are not re-allocated from scratch each frame.
+    poseCache_.clear();
     auto poseFor = [&](const DrawItem& item) -> const std::vector<math::Mat4>& {
         const uint64_t key = EntityKey(item.ent);
-        auto it = poseCache.find(key);
-        if (it != poseCache.end()) return it->second;
+        auto it = poseCache_.find(key);
+        if (it != poseCache_.end()) return it->second;
         std::vector<math::Mat4> bones;
         if (!anims.PoseFor(key, item.skinned->skeleton, bones))
             bones = item.skinned->BoneMatrices();
-        return poseCache.emplace(key, std::move(bones)).first->second;
+        return poseCache_.emplace(key, std::move(bones)).first->second;
     };
     // M1 HUD anchors: project every drawn entity's world position (plus a
     // per-plate head offset) into design units for on_render scripts. Cached
@@ -1655,8 +1656,8 @@ void DrawSystem::Draw(gfx::Renderer& renderer, const gfx::Camera& camera, const 
     // world-position pass (plate AABB head offsets) stays here; HudSystem
     // projects the resulting entity+world pairs into screen anchors.
     {
-        std::vector<std::pair<ecs::Entity, math::Vec3>> anchorEnts;
-        anchorEnts.reserve(draws_.size());
+        anchorEnts_.clear();
+        if (anchorEnts_.capacity() < draws_.size()) anchorEnts_.reserve(draws_.size());
         for (const DrawItem& d : draws_) {
             const math::Mat4 model = sceneTree.CachedLocalToWorld(d.ent);
             math::Vec3 wp{model.m[3], model.m[7], model.m[11]};
@@ -1757,9 +1758,9 @@ void DrawSystem::Draw(gfx::Renderer& renderer, const gfx::Camera& camera, const 
                     }
                 }
             }
-            anchorEnts.emplace_back(d.ent, wp);
+            anchorEnts_.emplace_back(d.ent, wp);
         }
-        hud.UpdateAnchors(anchorEnts);
+        hud.UpdateAnchors(anchorEnts_);
     }
     // P2-3: sprites render back-to-front by their sortOrder component (2D
     // games). On the depth-buffer path the items are additionally bucketed so

@@ -125,6 +125,16 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.2f 本轮新增：绘制 scratch 复用 + 编辑器能力
+
+- `DrawSystem::Draw` 的 HUD anchor 列表与蒙皮 pose cache 改为成员 scratch（`anchorEnts_ /
+  poseCache_`），避免每帧 `reserve(draws_.size())` 与 map 重新构造成堆分配。
+- 编辑器性能面板新增 **阶段耗时表**（最近 120 帧的 `Profiler` scope：平均 / 峰值 / 最近 ms，
+  按平均耗时排序），可直接看到 `runtime.tick/scripts`、`draw.setup/build/main`、`post.*`。
+- 编辑器新增 **F 聚焦选中实体**（`FocusSelected`）：透视视图设置 orbit target/distance，
+  正交视图同步设置 `orthoSize`，并写入日志；播放模式与文本输入时不触发。
+- 最新 RV 180 帧 bench：avg **14.37 ms**、稳态 **7.33 ms**；`draw.build` ~0.53 ms。
+
 ### 2.2e 本轮新增：uniform 扁平缓存 + 动画绑定缓存
 
 - GL `Program` 的 uniform location 缓存从 `unordered_map<string,int>` 改为

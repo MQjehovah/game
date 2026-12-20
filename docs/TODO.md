@@ -154,6 +154,9 @@
 - **2026-12-20 引擎优化批（uniform / 动画）**：GL uniform location 缓存改 open-addressing
   扁平表；`AnimationSystem::State` 缓存 `ModelBinding*` 省去每动画实体每帧 map 查找；
   RV 180 帧 avg 13.9–14.3 ms、稳态 7.56 ms；单测 869/869。
+- **2026-12-20 引擎 + 编辑器能力批**：`DrawSystem` anchor/pose scratch 复用；
+  性能面板增加最近 120 帧阶段耗时表（平均/峰值/最近）；编辑器 F 键聚焦选中实体；
+  RV 180 帧 avg 14.37 ms、稳态 7.33 ms；单测 869/869。
 
 ---
 
