@@ -40,6 +40,8 @@ private:
     // "新建" 行：类型组合框 + 名称输入（原函数内 static）。
     int newKind_ = -1;          // -1 = 行收起, 0..5 = 待创建的资产类型
     char newName_[128] = {};
+    // Name filter for the current directory (case-insensitive substring).
+    char search_[128] = {};
 };
 
 } // namespace neon::editor

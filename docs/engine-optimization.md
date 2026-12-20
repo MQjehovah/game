@@ -133,6 +133,8 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   按平均耗时排序），可直接看到 `runtime.tick/scripts`、`draw.setup/build/main`、`post.*`。
 - 编辑器新增 **F 聚焦选中实体**（`FocusSelected`）：透视视图设置 orbit target/distance，
   正交视图同步设置 `orthoSize`，并写入日志；播放模式与文本输入时不触发。
+- 编辑器资产面板新增 **名称搜索框**（大小写不敏感子串匹配，同时过滤列表/网格视图，
+  与类型页签 AND 组合）。
 - 最新 RV 180 帧 bench：avg **14.37 ms**、稳态 **7.33 ms**；`draw.build` ~0.53 ms。
 
 ### 2.2e 本轮新增：uniform 扁平缓存 + 动画绑定缓存

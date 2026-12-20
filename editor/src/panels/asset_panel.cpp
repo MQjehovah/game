@@ -48,6 +48,23 @@ bool AssetMatchesFilter(const AssetEntry& e, int filter) {
     return true;
 }
 
+bool AssetNameMatches(const std::string& name, const char* query) {
+    if (!query || query[0] == '\0') return true;
+    const size_t nlen = name.size();
+    size_t qlen = 0;
+    while (query[qlen] != '\0') ++qlen;
+    if (qlen > nlen) return false;
+    auto lower = [](char c) {
+        return static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    };
+    for (size_t i = 0; i + qlen <= nlen; ++i) {
+        size_t k = 0;
+        while (k < qlen && lower(name[i + k]) == lower(query[k])) ++k;
+        if (k == qlen) return true;
+    }
+    return false;
+}
+
 } // namespace
 
 void AssetPanel::Draw(EditorContext& ctx) {
@@ -110,6 +127,9 @@ void AssetPanel::Draw(EditorContext& ctx) {
                 ImGui::TextColored(ImVec4(0.5f, 0.8f, 1.0f, 1.0f), "✓");
             }
         }
+        // Name search over the current directory (filters both list and grid).
+        ImGui::SetNextItemWidth(220.0f);
+        ImGui::InputTextWithHint("##asset_search", "搜索资产...", search_, sizeof(search_));
         // New-asset row: type combo + name + create.
         if (newKind_ >= 0) {
             static const char* kinds[] = {"目录", "Lua 脚本", "JSON 文件", "文本文件",
@@ -217,6 +237,7 @@ void AssetPanel::Draw(EditorContext& ctx) {
             for (size_t i = 0; i < assetEntries.size(); ++i) {
                 const AssetEntry& e = assetEntries[i];
                 if (!AssetMatchesFilter(e, assetFilter)) continue;
+                if (!AssetNameMatches(e.name, search_)) continue;
                 const int col = (visible + 1) % cols;
                 const int row = (visible + 1) / cols;
                 ++visible;
@@ -343,6 +364,7 @@ void AssetPanel::Draw(EditorContext& ctx) {
         for (size_t i = 0; i < assetEntries.size(); ++i) {
             const AssetEntry& e = assetEntries[i];
             if (!AssetMatchesFilter(e, assetFilter)) continue;
+            if (!AssetNameMatches(e.name, search_)) continue;
             char label[320];
             std::snprintf(label, sizeof(label), "%s%s##asset_%zu",
                           e.isDir ? "[D] " : "    ", e.name.c_str(), i);
