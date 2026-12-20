@@ -125,6 +125,17 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.2d 本轮新增：GL 句柄表与批量键缓存
+
+- `gl_backend.cpp` 的 `shaders_` / `textures_` 从 `unordered_map` 改为按 handle 索引的
+  dense vector：`UseShader`、`GetUniformLocation`（每 draw ~30 次）、`BindTexture`
+  （每 draw ~8 次）不再做 hash 查找；`DestroyShader/DestroyTexture` 置空槽位以保持
+  handle 语义不变。
+- `DrawItem` 缓存批量相关材质的 64-bit hash（材质 resolve 后固定），每帧只混入
+  mesh VAO；批量查找不再逐 item 重算 17 个材质字段。
+- 最新 RV 180 帧 bench：avg **14.36 ms**、稳态 **约 8.7 ms**；
+  `draw.build` ~0.55 ms，`draw.main` 约 2.6–3.2 ms；单测 869/869。
+
 ### 2.2c 本轮新增（继续优化）
 
 - `drawKeys_` 增量维护 + 脚本参数缓冲复用（见上）。

@@ -202,6 +202,12 @@ private:
         gfx::Mesh mesh;
         gfx::LodChain chain; // resolved levels+thresholds; empty = single mesh
         gfx::Material mat;
+        // Cached hash of the batch-relevant material fields (same field list
+        // as detail::SameMaterial). Material is fixed once resolved; caching
+        // avoids re-hashing ~17 fields per item every frame in the batching
+        // path.
+        uint64_t batchMaterialHash = 0;
+        bool batchMaterialHashValid = false;
         // Animated skinned glTF (meshKey "gltf:...") resolved once; when set,
         // drawing uses the skinned parts + bone matrices instead of `mesh`.
         // The per-entity ANIMATION state (override clip / ASM / pose clock)

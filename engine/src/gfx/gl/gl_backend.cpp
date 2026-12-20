@@ -304,7 +304,8 @@ public:
             g.DeleteVertexArrays(1, &mesh.vao);
         }
         meshes_.clear();
-        for (auto& [id, tex] : textures_) g.DeleteTextures(1, &tex.id);
+        for (auto& tex : textures_)
+            if (tex.id) g.DeleteTextures(1, &tex.id);
         textures_.clear();
         for (auto& [id, rt] : renderTargets_) {
             g.DeleteFramebuffers(1, &rt.fbo);
@@ -314,7 +315,8 @@ public:
             g.DeleteTextures(1, &rt.colorTex);
         }
         renderTargets_.clear();
-        for (auto& [id, prog] : shaders_) g.DeleteProgram(prog.id);
+        for (auto& prog : shaders_)
+            if (prog.id) g.DeleteProgram(prog.id);
         shaders_.clear();
         if (whiteTex_.Valid()) {
             DestroyTexture(whiteTex_);
@@ -436,9 +438,9 @@ public:
         g.BindFramebuffer(glc::Framebuffer, 0);
         if (rt.colorTex) {
             rt.colorTextureHandle = ++nextTextureId_;
-            textures_[rt.colorTextureHandle] = GLTexture{rt.colorTex, width, height};
+            StoreTexture(rt.colorTextureHandle, GLTexture{rt.colorTex, width, height});
             rt.textureHandle = ++nextTextureId_;
-            textures_[rt.textureHandle] = GLTexture{rt.depthTex, width, height};
+            StoreTexture(rt.textureHandle, GLTexture{rt.depthTex, width, height});
         }
         renderTargets_[++nextRenderTargetId_] = rt;
         return {nextRenderTargetId_};
@@ -488,9 +490,9 @@ public:
         }
         g.BindFramebuffer(glc::Framebuffer, 0);
         rt.colorTextureHandle = ++nextTextureId_;
-        textures_[rt.colorTextureHandle] = GLTexture{rt.colorTex, width, height};
+        StoreTexture(rt.colorTextureHandle, GLTexture{rt.colorTex, width, height});
         rt.textureHandle = ++nextTextureId_;
-        textures_[rt.textureHandle] = GLTexture{rt.depthTex, width, height};
+        StoreTexture(rt.textureHandle, GLTexture{rt.depthTex, width, height});
         renderTargets_[++nextRenderTargetId_] = rt;
         return {nextRenderTargetId_};
     }
@@ -583,9 +585,9 @@ public:
         // Both the color/depth texture handles resolve to the same depth
         // texture so BindShadowMap / RenderTargetDepthTexture work uniformly.
         rt.colorTextureHandle = ++nextTextureId_;
-        textures_[rt.colorTextureHandle] = GLTexture{rt.depthTex, width, height};
+        StoreTexture(rt.colorTextureHandle, GLTexture{rt.depthTex, width, height});
         rt.textureHandle = ++nextTextureId_;
-        textures_[rt.textureHandle] = GLTexture{rt.depthTex, width, height};
+        StoreTexture(rt.textureHandle, GLTexture{rt.depthTex, width, height});
         renderTargets_[++nextRenderTargetId_] = rt;
         return {nextRenderTargetId_};
     }
@@ -693,16 +695,18 @@ public:
 
         Program prog;
         prog.id = program;
-        shaders_[++nextShaderId_] = prog;
+        ++nextShaderId_;
+        StoreShader(nextShaderId_, prog);
         return {nextShaderId_};
     }
 
     void DestroyShader(ShaderHandle shader) override {
-        auto it = shaders_.find(shader.id);
-        if (it == shaders_.end()) return;
-        gl::GetGL().DeleteProgram(it->second.id);
-        if (it->second.id == lastProgram_) lastProgram_ = 0; // id may be recycled
-        shaders_.erase(it);
+        if (shader.id == 0 || shader.id >= shaders_.size()) return;
+        Program& prog = shaders_[shader.id];
+        if (prog.id == 0) return;
+        gl::GetGL().DeleteProgram(prog.id);
+        if (prog.id == lastProgram_) lastProgram_ = 0; // id may be recycled
+        prog = Program{};
     }
 
     TextureHandle CreateTexture(const TextureDesc& desc) override {
@@ -767,15 +771,16 @@ public:
             g.GenerateMipmap(target);
         }
         g.BindTexture(target, 0);
-        textures_[++nextTextureId_] = GLTexture{id, desc.width, desc.height, target};
+        StoreTexture(++nextTextureId_, GLTexture{id, desc.width, desc.height, target});
         return {nextTextureId_};
     }
 
     void DestroyTexture(TextureHandle texture) override {
-        auto it = textures_.find(texture.id);
-        if (it == textures_.end()) return;
-        gl::GetGL().DeleteTextures(1, &it->second.id);
-        textures_.erase(it);
+        if (texture.id == 0 || texture.id >= textures_.size()) return;
+        GLTexture& tex = textures_[texture.id];
+        if (tex.id == 0) return;
+        gl::GetGL().DeleteTextures(1, &tex.id);
+        tex = GLTexture{};
         // A deleted GL name can be recycled by a later create; stop trusting
         // cached bindings that still point at it.
         InvalidateTextureBindings();
@@ -783,11 +788,12 @@ public:
 
     void UpdateTextureRegion(TextureHandle texture, int x, int y, int w, int h,
                              const void* rgba) override {
-        auto it = textures_.find(texture.id);
-        if (it == textures_.end() || !rgba || w <= 0 || h <= 0) return;
-        if (x < 0 || y < 0 || x + w > it->second.width || y + h > it->second.height) return;
+        if (texture.id == 0 || texture.id >= textures_.size() || !rgba || w <= 0 || h <= 0)
+            return;
+        GLTexture& tex = textures_[texture.id];
+        if (tex.id == 0 || x < 0 || y < 0 || x + w > tex.width || y + h > tex.height) return;
         auto& g = gl::GetGL();
-        g.BindTexture(glc::Texture2D, it->second.id);
+        g.BindTexture(glc::Texture2D, tex.id);
         g.TexSubImage2D(glc::Texture2D, 0, x, y, w, h, glc::Rgba, glc::UnsignedByte, rgba);
         g.BindTexture(glc::Texture2D, 0);
         InvalidateTextureBindings();
@@ -844,7 +850,7 @@ public:
             return {};
         }
         g.BindTexture(glc::Texture2D, 0);
-        textures_[++nextTextureId_] = GLTexture{id, width, height};
+        StoreTexture(++nextTextureId_, GLTexture{id, width, height});
         return {nextTextureId_};
     }
 
@@ -1134,10 +1140,10 @@ public:
 
     void BindTexture(int slot, TextureHandle texture) override {
         auto& g = gl::GetGL();
-        auto it = textures_.find(texture.id);
-        const gl::GLuint id = it != textures_.end() ? it->second.id : 0;
-        const gl::GLenum target =
-            it != textures_.end() ? it->second.target : glc::Texture2D;
+        const GLTexture* tex =
+            (texture.id != 0 && texture.id < textures_.size()) ? &textures_[texture.id] : nullptr;
+        const gl::GLuint id = tex != nullptr ? tex->id : 0;
+        const gl::GLenum target = tex != nullptr ? tex->target : glc::Texture2D;
         // Materials re-bind the same albedo/MR/AO/white textures every draw;
         // skip the ActiveTexture+BindTexture round trip when the unit already
         // holds the texture. unitKnown_ is invalidated wherever the backend
@@ -1375,8 +1381,21 @@ private:
     }
 
     const Program& GetProgram(ShaderHandle shader) {
-        auto it = shaders_.find(shader.id);
-        return it != shaders_.end() ? it->second : dummyProgram_;
+        if (shader.id != 0 && shader.id < shaders_.size()) {
+            const Program& p = shaders_[shader.id];
+            if (p.id != 0) return p;
+        }
+        return dummyProgram_;
+    }
+
+    void StoreShader(uint32_t id, const Program& prog) {
+        if (shaders_.size() <= id) shaders_.resize(static_cast<size_t>(id) + 1);
+        shaders_[id] = prog;
+    }
+
+    void StoreTexture(uint32_t id, const GLTexture& tex) {
+        if (textures_.size() <= id) textures_.resize(static_cast<size_t>(id) + 1);
+        textures_[id] = tex;
     }
 
     gl::GLint GetUniformLocation(ShaderHandle shader, const char* name) {
@@ -1425,9 +1444,13 @@ private:
     gl::GLuint instanceVbo_ = 0;
     gl::GLuint instanceColorVbo_ = 0;
     gl::GLuint instanceUvVbo_ = 0;
-    std::unordered_map<uint32_t, Program> shaders_;
+    // Shader + texture handles are allocated monotonically, so a dense vector
+    // indexed by handle beats a hash lookup on the per-draw hot path:
+    // GetUniformLocation / GetProgram / BindTexture run tens of thousands of
+    // times per frame. Meshes stay keyed by GL VAO (not dense).
+    std::vector<Program> shaders_;
     std::unordered_map<uint32_t, GLMesh> meshes_;
-    std::unordered_map<uint32_t, GLTexture> textures_;
+    std::vector<GLTexture> textures_;
     std::unordered_map<uint32_t, GLRenderTarget> renderTargets_;
     uint32_t nextShaderId_ = 0;
     uint32_t nextRenderTargetId_ = 0;

@@ -148,6 +148,9 @@
   提交、敌人出生预警粒子、爆头暴击色飘字、拾取提示、横移相机 roll；
   `drawKeys_` 增量维护 + `ScriptRuntime::Tick` 复用参数缓冲/缓存实体表
   （RV 180 帧 avg 14.4 ms、稳态 8–9 ms）。单测 869/869、FPS 冒烟通过。
+- **2026-12-20 引擎优化批（GL 后端热路径）**：GL `shaders_`/`textures_` 改 dense vector
+  （每 draw 的 GetUniformLocation / BindTexture 去 hash）；`DrawItem` 缓存批量材质 hash；
+  RV 180 帧 avg 14.36 ms；单测 869/869。
 
 ---
 

@@ -1856,16 +1856,16 @@ void DrawSystem::Draw(gfx::Renderer& renderer, const gfx::Camera& camera, const 
     // identical test Renderer::DrawMesh already uses for non-batched items).
     // Batch lookup key: mesh + the material fields SameMaterial compares. The
     // hash only narrows the candidates; SameMaterial still decides, so hash
-    // collisions are harmless.
-    auto batchKey = [](const gfx::Mesh& mesh, const gfx::Material& m) {
-        uint64_t h = 1469598103934665603ull;
+    // collisions are harmless. The material half is cached on the DrawItem
+    // (materials are fixed after resolve), so per frame only the mesh handle
+    // is mixed in.
+    auto hashMaterial = [](const gfx::Material& m, uint64_t h) {
         auto mix = [&h](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
         auto mixF = [&mix](float f) {
             uint32_t bits = 0;
             std::memcpy(&bits, &f, sizeof(bits));
             mix(bits);
         };
-        mix(mesh.Handle().vao);
         mix(m.shader.id);
         mix(m.albedo.id);
         mix(m.metallicRoughness.id);
@@ -1884,6 +1884,10 @@ void DrawSystem::Draw(gfx::Renderer& renderer, const gfx::Camera& camera, const 
         mix((m.lit ? 1ull : 0ull) | (m.transparent ? 2ull : 0ull) |
             (m.doubleSided ? 4ull : 0ull) | (m.alphaTest ? 8ull : 0ull));
         return h;
+    };
+    constexpr uint64_t kBatchHashSeed = 1469598103934665603ull;
+    auto batchKey = [&](uint64_t materialHash, const gfx::Mesh& mesh) {
+        return (materialHash ^ mesh.Handle().vao) * 1099511628211ull;
     };
     drawBatches_.clear();
     batchModels_.clear();
@@ -2016,7 +2020,11 @@ void DrawSystem::Draw(gfx::Renderer& renderer, const gfx::Camera& camera, const 
             }
             // O(1) lookup instead of a linear scan over every open batch (the
             // Rift map alone opens hundreds of distinct materials per frame).
-            const uint64_t key = batchKey(drawMesh, item.mat);
+            if (!item.batchMaterialHashValid) {
+                item.batchMaterialHash = hashMaterial(item.mat, kBatchHashSeed);
+                item.batchMaterialHashValid = true;
+            }
+            const uint64_t key = batchKey(item.batchMaterialHash, drawMesh);
             int batchIndex = -1;
             if (auto found = batchLookup_.find(key); found != batchLookup_.end()) {
                 for (uint32_t bi : found->second) {
