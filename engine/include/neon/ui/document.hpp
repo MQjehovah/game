@@ -139,6 +139,10 @@ public:
     // Hovered button name (set by the UI system each tick from the pointer
     // position); buttons get a subtle brightened fill/border while hovered.
     void SetHovered(const std::string& name) { hoveredName_ = name; }
+    // Pressed button name (pointer-down / activation feedback).
+    void SetPressed(const std::string& name) { pressedName_ = name; }
+    // Keyboard/gamepad focus ring target.
+    void SetFocused(const std::string& name) { focusedName_ = name; }
     // Deepest visible node containing the point (or nullptr). Runs a layout
     // pass with `viewportSize` first so box-layout nodes hit-test correctly.
     UiNode* HitTest(const math::Vec2& p, const math::Vec2& viewportSize = {1280.0f, 720.0f});
@@ -159,6 +163,8 @@ private:
     mutable bool layoutDirty_ = true;
     mutable math::Vec2 layoutViewport_;
     std::string hoveredName_;
+    std::string pressedName_;
+    std::string focusedName_;
     static bool SerializeNode(const UiNode& node, core::Json& out);
     static bool ParseNode(const core::Json& in, UiNode& out, std::string& error);
 };

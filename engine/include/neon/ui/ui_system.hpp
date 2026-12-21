@@ -60,6 +60,13 @@ public:
         return false;
     }
 
+    // Optional keyboard/gamepad focus navigation among clickable buttons.
+    // MoveFocus(+1/-1) advances/wraps the focus ring; ActivateFocused latches
+    // the focused button as if clicked. Defaults unsupported.
+    virtual bool MoveFocus(int delta) { (void)delta; return false; }
+    virtual bool ActivateFocused() { return false; }
+    virtual std::string Focused() const { return {}; }
+
     // Renders the UI on top of the composited frame (call AFTER
     // Renderer::EndScene). `viewportSize` is the live design-space viewport.
     virtual void Draw(gfx::Renderer& renderer, const gfx::Font& font,

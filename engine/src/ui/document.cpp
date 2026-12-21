@@ -455,20 +455,34 @@ void UiDocument::Draw(gfx::Renderer& renderer, const gfx::Font& font,
             }
             case UiNodeType::Button: {
                 const bool hovered = !hoveredName_.empty() && n.name == hoveredName_;
-                gfx::Color hoverFill{};
-                gfx::Color hoverBorder{};
-                if (hovered) {
+                const bool pressed = !pressedName_.empty() && n.name == pressedName_;
+                const bool focused = !focusedName_.empty() && n.name == focusedName_;
+                gfx::Color fillOverride{};
+                gfx::Color borderOverride{};
+                if (pressed) {
+                    // Pressed feedback: darken the authored fill so the click
+                    // lands visually even without an animation system.
+                    fillOverride = {n.color.r * 0.72f, n.color.g * 0.72f, n.color.b * 0.72f,
+                                    n.color.a};
+                    borderOverride = {std::min(1.0f, n.borderColor.r + 0.25f),
+                                      std::min(1.0f, n.borderColor.g + 0.25f),
+                                      std::min(1.0f, n.borderColor.b + 0.25f), n.borderColor.a};
+                } else if (hovered) {
                     // Subtle brighten: preserves the author's hue while making
                     // the click target obvious on dark tactical panels.
-                    hoverFill = {std::min(1.0f, n.color.r * 1.35f + 0.02f),
-                                 std::min(1.0f, n.color.g * 1.35f + 0.02f),
-                                 std::min(1.0f, n.color.b * 1.35f + 0.02f), n.color.a};
-                    hoverBorder = {std::min(1.0f, n.borderColor.r + 0.18f),
-                                   std::min(1.0f, n.borderColor.g + 0.18f),
-                                   std::min(1.0f, n.borderColor.b + 0.18f), n.borderColor.a};
+                    fillOverride = {std::min(1.0f, n.color.r * 1.35f + 0.02f),
+                                    std::min(1.0f, n.color.g * 1.35f + 0.02f),
+                                    std::min(1.0f, n.color.b * 1.35f + 0.02f), n.color.a};
+                    borderOverride = {std::min(1.0f, n.borderColor.r + 0.18f),
+                                      std::min(1.0f, n.borderColor.g + 0.18f),
+                                      std::min(1.0f, n.borderColor.b + 0.18f), n.borderColor.a};
+                } else if (focused) {
+                    borderOverride = {0.35f, 0.72f, 1.0f, 1.0f};
                 }
-                drawBackground(n, clip, hovered ? &hoverFill : nullptr);
-                renderer.DrawRectOutline(clip, 2.0f, hovered ? hoverBorder : n.borderColor);
+                drawBackground(n, clip, (pressed || hovered) ? &fillOverride : nullptr);
+                renderer.DrawRectOutline(clip, focused ? 3.0f : 2.0f,
+                                         (pressed || hovered || focused) ? borderOverride
+                                                                         : n.borderColor);
                 const float scale = n.fontSize / static_cast<float>(font.BakedSize());
                 const float baseline =
                     clip.y + clip.h * 0.5f + (font.Ascent() + font.Descent()) * 0.5f * scale;

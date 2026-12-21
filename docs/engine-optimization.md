@@ -125,6 +125,15 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.3c 本轮新增：文档 UI 按键焦点导航 + 按下/聚焦视觉
+
+- `UiDocument` 新增按下态/聚焦态绘制：按钮按下时填充变暗+边框提亮，聚焦时 3px 焦点环；
+  `DocumentUiSystem` 追踪点击按下态并同步焦点。
+- `IUiSystem` 新增可选 `MoveFocus(delta)` / `ActivateFocused()` / `Focused()`（默认不支持），
+  `DocumentUiSystem` 按文档顺序遍历可见 Button（隐藏子树跳过）循环移动焦点，
+  `ActivateFocused` 走与点击相同的 `Clicked` 锁存/`ConsumeClicks` 语义。
+- 新增 `UiDocumentFocusNavigation` 单测：单测 881/881；编辑器 smoke 0 失败。
+
 ### 2.3b 本轮新增：3D 音频监听者追踪
 
 - `audio.hpp` 抽出 `ComputeSpatialMix(pos, listenerPos, listenerForward)` 共享空间混音

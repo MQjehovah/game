@@ -1,6 +1,7 @@
 #include <string>
 
 #include "neon/neon.hpp"
+#include "neon/ui/ui_system.hpp"
 #include "helpers.hpp"
 #include "test_backend.hpp"
 
@@ -196,6 +197,47 @@ TEST(UiRichTextParse) {
         CHECK_EQ(spans.size(), 1u);
         if (spans.size() == 1u) CHECK_EQ(spans[0].text, "[color:#zz]x");
     }
+}
+
+// DocumentUiSystem keyboard/gamepad focus navigation: MoveFocus wraps across
+// visible buttons, ActivateFocused latches Clicked, and pointer clicks update
+// focus as well.
+TEST(UiDocumentFocusNavigation) {
+    ui::DocumentUiConfig cfg;
+    cfg.readFile = [](const std::string&) {
+        return std::string(R"({"root":{"type":"panel","name":"root","rect":[0,0,1280,720],
+            "children":[
+              {"type":"button","name":"Start","rect":[100,100,200,50]},
+              {"type":"button","name":"Options","rect":[100,170,200,50]},
+              {"type":"button","name":"Quit","rect":[100,240,200,50]},
+              {"type":"button","name":"Hidden","rect":[100,310,200,50],"visible":false}
+            ]}})");
+    };
+    auto doc = ui::CreateDocumentUiSystem(cfg);
+    CHECK(doc->Show("test.ui.json"));
+    CHECK_EQ(doc->Focused(), std::string());
+    CHECK(doc->MoveFocus(1));
+    CHECK_EQ(doc->Focused(), std::string("Start"));
+    CHECK(doc->MoveFocus(1));
+    CHECK_EQ(doc->Focused(), std::string("Options"));
+    CHECK(doc->MoveFocus(-1));
+    CHECK_EQ(doc->Focused(), std::string("Start"));
+    CHECK(doc->MoveFocus(-1));
+    CHECK_EQ(doc->Focused(), std::string("Quit")); // wraps past Hidden
+    CHECK(doc->ActivateFocused());
+    CHECK(doc->Clicked("Quit"));
+    CHECK(!doc->Clicked("Start"));
+    doc->ConsumeClicks();
+    CHECK(!doc->Clicked("Quit"));
+    // Pointer click focuses and presses the hovered button.
+    doc->Update({150.0f, 120.0f}, true);
+    CHECK_EQ(doc->Focused(), std::string("Start"));
+    CHECK(doc->Clicked("Start"));
+    doc->ConsumeClicks();
+    doc->Update({150.0f, 120.0f}, false);
+    CHECK(!doc->Clicked("Start"));
+    doc->Hide();
+    CHECK(!doc->Active());
 }
 
 TEST(SystemCjkFontDynamicGlyphs) {

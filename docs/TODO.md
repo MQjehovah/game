@@ -206,6 +206,8 @@
   zigzag varint；服务端碎片估算更新；单测 879/879、smoke 0 失败。
 - **2026-12-22 3D 音频追踪**：`ComputeSpatialMix` + `UpdateListener`，miniaudio 每回调
   重算 3D voice 衰减/声像，Player 用相机每帧更新监听者；单测 880/880。
+- **2026-12-22 文档 UI 焦点/按下态**：`MoveFocus/ActivateFocused/Focused` 键盘导航 +
+  按钮按下/聚焦绘制；单测 881/881、smoke 0 失败。
 
 ---
 

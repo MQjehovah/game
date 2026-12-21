@@ -31,7 +31,11 @@ public:
         doc_ = std::move(doc);
         clicked_.clear();
         hovered_.clear();
+        pressed_.clear();
+        focused_.clear();
         doc_->SetHovered(hovered_);
+        doc_->SetPressed(pressed_);
+        doc_->SetFocused(focused_);
         return true;
     }
 
@@ -39,6 +43,8 @@ public:
         doc_.reset();
         clicked_.clear();
         hovered_.clear();
+        pressed_.clear();
+        focused_.clear();
     }
 
     bool Active() const override { return doc_ != nullptr; }
@@ -58,6 +64,17 @@ public:
         if (hoverName != hovered_) {
             hovered_ = hoverName;
             doc_->SetHovered(hovered_);
+        }
+        // Pressed feedback lives for the frame that recorded the press edge;
+        // the next Update (without clickEdge) releases it.
+        const std::string nextPressed = clickEdge ? hoverName : std::string();
+        if (nextPressed != pressed_) {
+            pressed_ = nextPressed;
+            doc_->SetPressed(pressed_);
+        }
+        if (clickEdge && !hoverName.empty()) {
+            focused_ = hoverName;
+            doc_->SetFocused(focused_);
         }
         // LATCH, don't clear: a click recorded by this render frame must
         // survive until the simulation tick that reads Clicked() (0-tick
@@ -116,6 +133,36 @@ public:
         return true;
     }
 
+    bool MoveFocus(int delta) override {
+        if (!doc_ || delta == 0) return false;
+        std::vector<std::string> buttons;
+        CollectButtons(doc_->root, buttons);
+        if (buttons.empty()) return false;
+        int index = -1;
+        for (size_t i = 0; i < buttons.size(); ++i)
+            if (buttons[i] == focused_) index = static_cast<int>(i);
+        int next = 0;
+        if (index < 0)
+            next = delta > 0 ? 0 : static_cast<int>(buttons.size()) - 1;
+        else
+            next = ((index + delta) % static_cast<int>(buttons.size()) +
+                    static_cast<int>(buttons.size())) %
+                   static_cast<int>(buttons.size());
+        focused_ = buttons[static_cast<size_t>(next)];
+        doc_->SetFocused(focused_);
+        return true;
+    }
+
+    bool ActivateFocused() override {
+        if (!doc_ || focused_.empty()) return false;
+        UiNode* n = doc_->Find(focused_);
+        if (!n || n->type != UiNodeType::Button || !n->visible) return false;
+        clicked_.insert(focused_);
+        return true;
+    }
+
+    std::string Focused() const override { return focused_; }
+
     void Draw(gfx::Renderer& renderer, const gfx::Font& font,
               const UiTextureLoader& loadTexture,
               const math::Vec2& viewportSize) override {
@@ -125,10 +172,19 @@ public:
     }
 
 private:
+    static void CollectButtons(const UiNode& node, std::vector<std::string>& out) {
+        if (!node.visible) return;
+        if (node.type == UiNodeType::Button && !node.name.empty())
+            out.push_back(node.name);
+        for (const auto& child : node.children) CollectButtons(*child, out);
+    }
+
     DocumentUiConfig cfg_;
     std::unique_ptr<UiDocument> doc_;
     std::set<std::string> clicked_;
     std::string hovered_;
+    std::string pressed_;
+    std::string focused_;
     math::Vec2 lastViewport_{1280.0f, 720.0f};
 };
 
