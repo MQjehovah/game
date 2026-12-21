@@ -43,6 +43,17 @@ public:
     }
     virtual void SetBusVolume(AudioBus bus, float gain) = 0;
     virtual float BusVolume(AudioBus bus) const = 0;
+    // Streaming music: decodes `encoded` (ogg/mp3/flac/wav) incrementally on
+    // the audio callback instead of pre-decoding the whole clip to PCM.
+    // Returns false when streaming is unsupported or the data can't be decoded
+    // (caller can fall back to LoadSoundFx + PlayMusic).
+    virtual bool PlayMusicStreamFromMemory(const std::vector<uint8_t>& encoded,
+                                           float volume = 1.0f, bool loop = true) {
+        (void)encoded;
+        (void)volume;
+        (void)loop;
+        return false;
+    }
     // Master-bus effect chain (low-pass + reverb). Default backends are no-ops.
     virtual void SetMasterEffect(const MixEffectParams& params) { (void)params; }
     virtual MixEffectParams MasterEffect() const { return {}; }

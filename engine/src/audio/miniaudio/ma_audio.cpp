@@ -60,6 +60,7 @@ public:
             // ma_device_uninit waits for the audio thread; make sure no queued
             // voice is half-referenced when the last callback returns.
             ma_spinlock_lock(&lock_);
+            StopStreamLocked();
             voices_.clear();
             ma_spinlock_unlock(&lock_);
         }
@@ -106,7 +107,40 @@ public:
 
     MixEffectParams MasterEffect() const override { return masterEffect_; }
 
+    bool PlayMusicStreamFromMemory(const std::vector<uint8_t>& encoded, float volume,
+                                   bool loop) override {
+        if (!available_ || encoded.empty()) return false;
+        ma_spinlock_lock(&lock_);
+        StopStreamLocked();
+        // Replace any decoded music voice, mirroring PlayMusic's semantics.
+        for (auto it = voices_.begin(); it != voices_.end();) {
+            if (it->music) it = voices_.erase(it);
+            else ++it;
+        }
+        streamBytes_ = encoded;
+        ma_decoder_config config =
+            ma_decoder_config_init(ma_format_s16, 1, kSampleRate);
+        if (ma_decoder_init_memory(streamBytes_.data(), streamBytes_.size(), &config,
+                                   &streamDecoder_) != MA_SUCCESS) {
+            streamBytes_.clear();
+            ma_spinlock_unlock(&lock_);
+            return false;
+        }
+        streamActive_ = true;
+        streamLoop_ = loop;
+        streamVolume_ = volume;
+        if (streamScratch_.size() < kBufferFrames) streamScratch_.resize(kBufferFrames);
+        ma_spinlock_unlock(&lock_);
+        return true;
+    }
+
 private:
+    void StopStreamLocked() {
+        if (streamActive_) ma_decoder_uninit(&streamDecoder_);
+        streamActive_ = false;
+        streamBytes_.clear();
+    }
+
     void PlayImpl(const SoundFx& sound, float volume, AudioBus bus, bool spatial,
                   const math::Vec3& pos, const math::Vec3& listenerPos,
                   const math::Vec3& listenerForward, float fixedPan = 0.0f,
@@ -127,6 +161,7 @@ private:
             pan = math::Clamp(fixedPan, -1.0f, 1.0f);
         }
         ma_spinlock_lock(&lock_);
+        if (bus == AudioBus::Music) StopStreamLocked();
         if (voices_.size() >= kMaxVoices) voices_.erase(voices_.begin());
         MixVoice voice;
         // The caller may pass a TEMPORARY SoundFx (e.g. Play(MakePvzSfx(...)))
@@ -155,6 +190,7 @@ private:
     }
     void StopAll() override {
         ma_spinlock_lock(&lock_);
+        StopStreamLocked();
         voices_.clear();
         ma_spinlock_unlock(&lock_);
     }
@@ -169,6 +205,7 @@ private:
     void Mix(int16_t* out, ma_uint32 frameCount) {
         ma_spinlock_lock(&lock_);
         MixVoicesStereo(voices_.data(), voices_.size(), out, frameCount);
+        if (streamActive_) MixStreamLocked(out, frameCount);
         masterEffectProcessor_.Process(out, frameCount, masterEffect_);
         for (size_t i = 0; i < voices_.size();) {
             if (!voices_[i].loop && voices_[i].pos >= voices_[i].sampleCount) {
@@ -189,12 +226,50 @@ private:
         ma_spinlock_unlock(&lock_);
     }
 
+    void MixStreamLocked(int16_t* out, ma_uint32 frameCount) {
+        if (streamScratch_.size() < frameCount) streamScratch_.resize(frameCount);
+        ma_uint64 got = 0;
+        ma_decoder_read_pcm_frames(&streamDecoder_, streamScratch_.data(), frameCount, &got);
+        if (got < frameCount && streamLoop_) {
+            if (ma_decoder_seek_to_pcm_frame(&streamDecoder_, 0) == MA_SUCCESS) {
+                ma_uint64 got2 = 0;
+                ma_decoder_read_pcm_frames(&streamDecoder_, streamScratch_.data() + got,
+                                           frameCount - got, &got2);
+                got += got2;
+            } else {
+                streamActive_ = false;
+            }
+        }
+        if (got == 0) {
+            streamActive_ = false;
+            return;
+        }
+        const float gain = streamVolume_ *
+                           busGains_[static_cast<size_t>(AudioBus::Music)] *
+                           busGains_[static_cast<size_t>(AudioBus::Master)] * 0.70710678f;
+        for (ma_uint64 i = 0; i < got; ++i) {
+            const float s = static_cast<float>(streamScratch_[static_cast<size_t>(i)]) * gain;
+            const int l = static_cast<int>(out[i * 2]) + static_cast<int>(s);
+            const int r = static_cast<int>(out[i * 2 + 1]) + static_cast<int>(s);
+            out[i * 2] = static_cast<int16_t>(std::max(-32768, std::min(32767, l)));
+            out[i * 2 + 1] = static_cast<int16_t>(std::max(-32768, std::min(32767, r)));
+        }
+        if (got < frameCount && !streamLoop_) streamActive_ = false;
+    }
+
     ma_device device_{};
     volatile ma_spinlock lock_ = 0;
     std::vector<MixVoice> voices_;
     float busGains_[3] = {1.0f, 1.0f, 1.0f};
     MixEffectParams masterEffect_;
     MixEffectProcessor masterEffectProcessor_;
+    // Streaming music state: decoder points into streamBytes_ (owned here).
+    ma_decoder streamDecoder_{};
+    std::vector<uint8_t> streamBytes_;
+    std::vector<int16_t> streamScratch_;
+    bool streamActive_ = false;
+    bool streamLoop_ = true;
+    float streamVolume_ = 1.0f;
     std::atomic<bool> available_{false};
     bool deviceInitialized_ = false;
 };

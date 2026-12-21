@@ -125,6 +125,16 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.2z 本轮新增：流式 BGM 解码 + 测试稳定性修复
+
+- `IAudioBackend::PlayMusicStreamFromMemory`（默认返回 false 兼容旧后端）：
+  `MiniAudioBackend` 用 `ma_decoder_init_memory` + 44.1kHz mono s16 输出配置在音频回调中
+  按 buffer 增量解码（循环时 seek 回 0），与普通 voice 混音后统一过主总线效果链；
+  `PlayMusic`/`StopAll`/`Shutdown` 会停止流；`PlayerApp` 打包/散装音频读取优先
+  流式 BGM，失败回退预解码 `SoundFx` 路径。
+- 修复 `test_profiler.cpp` 的悬空指针 flake：`FindSample` 之前返回 `Ring()` 临时
+  vector 内元素地址，改为拷贝 sample；连续 5 次全量单测 878/878 通过，编辑器 smoke 0 失败。
+
 ### 2.2y 本轮新增：Vulkan GPU 显存查询 + uniform 脏值/快照缓存（对等 GL）
 
 - `VkBackend::GpuMemory()`：启用 `VK_EXT_memory_budget`（设备支持时）并汇总

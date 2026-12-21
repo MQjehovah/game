@@ -200,6 +200,8 @@
   `RenderTargetCache`，删除手写字段与释放逻辑；smoke 0 失败。
 - **2026-12-21 Vulkan 显存/uniform 缓存**：`GpuMemory()` 通过 `VK_EXT_memory_budget`
   汇报显存预算/用量；uniform setter 值比较 + 未变状态复用 UBO snapshot；Vulkan smoke 0 失败。
+- **2026-12-22 流式 BGM**：`PlayMusicStreamFromMemory` 增量解码（miniaudio decoder），
+  Player 优先流式音乐并回退预解码；修复 `test_profiler` 悬空指针 flake；单测 878/878。
 
 ---
 

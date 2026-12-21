@@ -151,6 +151,9 @@ private:
     // memory, resamples to the mixer's 44.1 kHz device rate and caches per
     // name. Missing names return an empty SoundFx (cue silently skipped).
     const neon::audio::SoundFx& ResolveSfx(const std::string& name);
+    // Reads the raw encoded audio bytes for a cue (pack VFS or loose fallback
+    // dirs); used by streaming BGM so the whole clip is not pre-decoded.
+    bool LoadAudioBytes(const std::string& name, std::vector<uint8_t>& out) const;
 
     // ---- T6.4 networked-client helpers ----------------------------------
     bool StartNetwork();

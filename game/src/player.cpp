@@ -408,6 +408,12 @@ assetMgr_.SetTextureBakeDir(".neon/imported");
             if (!fx.samples.empty()) audio_->Play(fx, 0.7f);
         };
         rcfg.playMusic = [this](const std::string& name, float vol) {
+            // Prefer incremental streaming decode for the music bus; fall back
+            // to the pre-decoded SoundFx cache when the backend cannot stream.
+            std::vector<uint8_t> encoded;
+            if (LoadAudioBytes(name, encoded) &&
+                audio_->PlayMusicStreamFromMemory(encoded, vol, true))
+                return;
             const neon::audio::SoundFx& fx = ResolveSfx(name);
             if (fx.samples.empty()) return;
             // Music is a continuous bed (wind/engine/rain), so always loop it.
@@ -1323,6 +1329,36 @@ void PlayerApp::DumpGameVars() {
         }
         NEON_LOG_INFO("%s", line);
     });
+}
+
+bool PlayerApp::LoadAudioBytes(const std::string& name, std::vector<uint8_t>& out) const {
+    out.clear();
+    if (name.empty()) return false;
+    static const char* kExts[] = {".wav", ".ogg", ".mp3"};
+    if (cfg_.vfs) {
+        for (const char* ext : kExts) {
+            const std::string key = "assets/audio/" + name + ext;
+            const core::Result<std::vector<uint8_t>> bytes = cfg_.vfs->ReadFile(key);
+            if (bytes.Ok() && !bytes.Value().empty()) {
+                out = bytes.Value();
+                return true;
+            }
+        }
+    }
+    std::string bases[3];
+    int n = 0;
+    if (!cfg_.unpackedDir.empty()) bases[n++] = cfg_.unpackedDir + "/assets/audio/";
+    if (!cfg_.scriptsDir.empty()) bases[n++] = cfg_.scriptsDir + "/../assets/audio/";
+    bases[n++] = "assets/audio/";
+    for (int i = 0; i < n; ++i) {
+        for (const char* ext : kExts) {
+            std::ifstream in(bases[i] + name + ext, std::ios::binary);
+            if (!in.is_open()) continue;
+            out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            if (!out.empty()) return true;
+        }
+    }
+    return false;
 }
 
 const neon::audio::SoundFx& PlayerApp::ResolveSfx(const std::string& name) {

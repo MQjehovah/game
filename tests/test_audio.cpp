@@ -122,6 +122,21 @@ TEST(AudioBackendSelectionDefault) {
     // headless box; either way it must not crash.
     (void)backend->Init();
     backend->Play(audio::SoundFx{}, 1.0f); // empty clip must be a no-op
+    backend->Play2D(audio::SoundFx{}, 0.0f, 1.0f);
+    audio::MixEffectParams fx;
+    fx.lowPassHz = 4000.0f;
+    fx.reverbMix = 0.2f;
+    backend->SetMasterEffect(fx);
+    // Empty streaming payload is always rejected; valid WAV bytes are accepted
+    // by streaming-capable backends (miniaudio) and cleanly rejected elsewhere.
+    CHECK(!backend->PlayMusicStreamFromMemory({}, 1.0f));
+    const std::vector<uint8_t> tinyWav = {
+        'R', 'I', 'F', 'F', 36, 0, 0, 0, 'W', 'A', 'V', 'E',
+        'f', 'm', 't', ' ', 16, 0, 0, 0, 1, 0, 1, 0,
+        0x44, 0xAC, 0, 0, 0x88, 0x58, 0x01, 0, 2, 0, 16, 0,
+        'd', 'a', 't', 'a', 4, 0, 0, 0,
+        0xE8, 0x03, 0x18, 0xFC};
+    (void)backend->PlayMusicStreamFromMemory(tinyWav, 0.5f, true);
     backend->StopAll();
     backend->Shutdown();
 }
