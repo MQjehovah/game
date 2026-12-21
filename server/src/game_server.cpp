@@ -1281,9 +1281,10 @@ void GameServer::BroadcastSnapshot(Match& m) {
             c.chan.Config().maxFrameBytes > kPartHeaderBytes
                 ? c.chan.Config().maxFrameBytes - kPartHeaderBytes
                 : c.chan.Config().maxFrameBytes;
-        // Per-entity wire size (u64 id + 4x f32 = 24) + the 16 bytes of fixed
-        // MsgSnapshot header (tick/part/partCount/entityCount) per part.
-        constexpr size_t kEntityBytes = 24;
+        // Conservative per-entity encoded size for the quantized varint wire
+        // format (max 10-byte id delta + 4x 5-byte zigzag fixed-point field =
+        // 30) + the 16 bytes of fixed MsgSnapshot header per part.
+        constexpr size_t kEntityBytes = 32;
         constexpr size_t kSnapshotHeaderBytes = 16;
         const size_t maxEntitiesPerPart =
             maxPayload > kSnapshotHeaderBytes ? (maxPayload - kSnapshotHeaderBytes) / kEntityBytes

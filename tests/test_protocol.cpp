@@ -114,6 +114,36 @@ TEST(ProtocolSnapshotRoundTrip) {
     }
 }
 
+// B13 bandwidth: quantized varint entities shrink a full snapshot well below
+// the old fixed 24-bytes/entity layout while keeping 1e-5 precision.
+TEST(ProtocolSnapshotQuantizedCompact) {
+    net::MessageCodec codec;
+    net::MsgSnapshot in;
+    in.tick = 77u;
+    for (uint32_t i = 0; i < 32; ++i) {
+        in.entities.push_back(
+            {1000ull + i, static_cast<float>(i) * 0.5f, -0.25f,
+             static_cast<float>(i % 5) * 0.001f, static_cast<float>(i) * 0.05f});
+    }
+    in.entityCount = static_cast<uint32_t>(in.entities.size());
+    core::Result<std::vector<uint8_t>> enc = codec.Encode(net::MsgType::Snapshot, 1, in);
+    CHECK(enc.Ok());
+    const size_t oldFixedBytes = 15u + 16u + in.entities.size() * 24u;
+    CHECK((enc.Value().size()) < (oldFixedBytes * 3u / 4u));
+    core::Result<net::DecodedMessage> dec = codec.Decode(enc.Value());
+    CHECK(dec.Ok());
+    CHECK(Holds<net::MsgSnapshot>(dec.Value()));
+    const net::MsgSnapshot& out = std::get<net::MsgSnapshot>(dec.Value().payload);
+    CHECK_EQ(out.entities.size(), in.entities.size());
+    for (size_t i = 0; i < in.entities.size(); ++i) {
+        CHECK_EQ(out.entities[i].id, in.entities[i].id);
+        CHECK_NEAR(out.entities[i].x, in.entities[i].x, 1e-5);
+        CHECK_NEAR(out.entities[i].y, in.entities[i].y, 1e-5);
+        CHECK_NEAR(out.entities[i].z, in.entities[i].z, 1e-5);
+        CHECK_NEAR(out.entities[i].yaw, in.entities[i].yaw, 1e-5);
+    }
+}
+
 TEST(ProtocolEmptySnapshot) {
     net::MessageCodec codec;
     net::MsgSnapshot in;

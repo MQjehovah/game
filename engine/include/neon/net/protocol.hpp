@@ -47,7 +47,8 @@ std::vector<uint8_t> EncodeBody(const T& msg) {
 // (MsgLogin/MsgLoginOk/MsgCharList, T6.6 placeholder auth).
 // v3 -> v4: added MsgRpc (P2-4 production RPC: named call + JSON args).
 // v5 -> v6: MsgLogin auth fields + MsgAuthChallenge (D3 HMAC challenge-response).
-inline constexpr uint8_t kProtocolVersion = 6; // v6: login HMAC auth challenge
+// v6 -> v7: quantized variable-length snapshot entities (B13 bandwidth).
+inline constexpr uint8_t kProtocolVersion = 7; // v7: quantized snapshots
 
 // Hard caps applied on decode to hostile input. Strings longer than
 // kMaxStringBytes and snapshots with more than kMaxSnapshotEntities entries

@@ -125,6 +125,16 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.3a 本轮新增：快照实体量化 + 变长编码（B13 带宽）
+
+- 协议 v7：`MsgSnapshot` 实体不再固定 8B id + 4×f32（24B）：id 相对上一实体做
+  zigzag varint 增量；x/y/z 以 1e5 定点、yaw 以 1e6 定点量化后 zigzag varint 编码
+  （误差 ≤5e-6 / ≤5e-7，满足 1e-5 游戏精度，NaN 归零、越界饱和），典型实体降到
+  ~10–18 字节；解码保留最大 10 字节 varint 上限防畸形输入。
+- 服务端碎片化估算按新最坏情况 32B/实体更新，保持超帧上限分片不丢包。
+- 新增 `ProtocolSnapshotQuantizedCompact` 单测（32 实体帧 < 旧格式 3/4 + 往返精度）：
+  单测 879/879（连续两次）；编辑器 smoke 0 失败。
+
 ### 2.2z 本轮新增：流式 BGM 解码 + 测试稳定性修复
 
 - `IAudioBackend::PlayMusicStreamFromMemory`（默认返回 false 兼容旧后端）：

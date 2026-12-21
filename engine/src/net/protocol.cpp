@@ -1,5 +1,7 @@
 #include "neon/net/protocol.hpp"
 
+#include <cmath>
+#include <limits>
 #include <utility>
 
 namespace neon::net {
@@ -27,17 +29,70 @@ MsgType TypeOf(const Payload& p) {
     }
 }
 
-core::Result<SnapshotEntity> ReadEntity(core::Deserializer& d) {
-    SnapshotEntity e;
-    core::Result<uint64_t> id = d.ReadU64();
-    if (!id.Ok()) return core::Result<SnapshotEntity>::Err("net: snapshot entity id truncated");
-    e.id = id.Value();
-    float* fields[4] = {&e.x, &e.y, &e.z, &e.yaw};
-    for (float* f : fields) {
-        core::Result<float> v = d.ReadF32();
-        if (!v.Ok()) return core::Result<SnapshotEntity>::Err("net: snapshot entity field truncated");
-        *f = v.Value();
+// B13 wire compression: entity ids are delta-encoded and x/y/z/yaw are sent
+// as fixed-point zigzag varints. Position scale 1e5 (0.01mm, ~5e-6 max error),
+// yaw scale 1e6 (~5e-7 max error): well inside the 1e-5 gameplay precision
+// while shrinking an entity from 24 fixed bytes to ~10-18 on typical values.
+constexpr double kPosScale = 100000.0;
+constexpr double kYawScale = 1000000.0;
+
+int32_t QuantizeRange(double v, double scale) {
+    const double s = std::llround(v * scale);
+    const double lo = static_cast<double>(std::numeric_limits<int32_t>::min());
+    const double hi = static_cast<double>(std::numeric_limits<int32_t>::max());
+    if (!(s == s)) return 0; // NaN -> 0 (hostile / uninitialised input)
+    if (s <= lo) return std::numeric_limits<int32_t>::min();
+    if (s >= hi) return std::numeric_limits<int32_t>::max();
+    return static_cast<int32_t>(s);
+}
+
+uint64_t ZigZagEncode(int64_t v) {
+    return (static_cast<uint64_t>(v) << 1) ^ static_cast<uint64_t>(v >> 63);
+}
+
+int64_t ZigZagDecode(uint64_t v) {
+    return static_cast<int64_t>(v >> 1) ^ -static_cast<int64_t>(v & 1u);
+}
+
+void WriteVarint(core::Serializer& s, uint64_t v) {
+    while (v >= 0x80u) {
+        s.WriteU8(static_cast<uint8_t>((v & 0x7fu) | 0x80u));
+        v >>= 7;
     }
+    s.WriteU8(static_cast<uint8_t>(v));
+}
+
+core::Result<uint64_t> ReadVarint(core::Deserializer& d) {
+    uint64_t v = 0;
+    int shift = 0;
+    for (int i = 0; i < 10; ++i) {
+        core::Result<uint8_t> b = d.ReadU8();
+        if (!b.Ok()) return core::Result<uint64_t>::Err("net: snapshot varint truncated");
+        v |= static_cast<uint64_t>(b.Value() & 0x7fu) << shift;
+        if ((b.Value() & 0x80u) == 0) return core::Result<uint64_t>::Ok(v);
+        shift += 7;
+    }
+    return core::Result<uint64_t>::Err("net: snapshot varint too long");
+}
+
+core::Result<SnapshotEntity> ReadEntity(core::Deserializer& d, uint64_t& prevId) {
+    SnapshotEntity e;
+    core::Result<uint64_t> idDelta = ReadVarint(d);
+    if (!idDelta.Ok()) return core::Result<SnapshotEntity>::Err(idDelta.Error());
+    prevId += static_cast<uint64_t>(ZigZagDecode(idDelta.Value()));
+    e.id = prevId;
+    core::Result<uint64_t> qx = ReadVarint(d);
+    if (!qx.Ok()) return core::Result<SnapshotEntity>::Err("net: snapshot entity field truncated");
+    core::Result<uint64_t> qy = ReadVarint(d);
+    if (!qy.Ok()) return core::Result<SnapshotEntity>::Err("net: snapshot entity field truncated");
+    core::Result<uint64_t> qz = ReadVarint(d);
+    if (!qz.Ok()) return core::Result<SnapshotEntity>::Err("net: snapshot entity field truncated");
+    core::Result<uint64_t> qyaw = ReadVarint(d);
+    if (!qyaw.Ok()) return core::Result<SnapshotEntity>::Err("net: snapshot entity field truncated");
+    e.x = static_cast<float>(static_cast<double>(static_cast<int32_t>(ZigZagDecode(qx.Value()))) / kPosScale);
+    e.y = static_cast<float>(static_cast<double>(static_cast<int32_t>(ZigZagDecode(qy.Value()))) / kPosScale);
+    e.z = static_cast<float>(static_cast<double>(static_cast<int32_t>(ZigZagDecode(qz.Value()))) / kPosScale);
+    e.yaw = static_cast<float>(static_cast<double>(static_cast<int32_t>(ZigZagDecode(qyaw.Value()))) / kYawScale);
     return core::Result<SnapshotEntity>::Ok(e);
 }
 
@@ -107,12 +162,15 @@ void MsgSnapshot::Write(core::Serializer& s) const {
     s.WriteU32(partIndex);
     s.WriteU32(partCount);
     s.WriteU32(static_cast<uint32_t>(entities.size()));
+    uint64_t prevId = 0;
     for (const SnapshotEntity& e : entities) {
-        s.WriteU64(e.id);
-        s.WriteF32(e.x);
-        s.WriteF32(e.y);
-        s.WriteF32(e.z);
-        s.WriteF32(e.yaw);
+        const uint64_t idDelta = e.id - prevId;
+        prevId = e.id;
+        WriteVarint(s, ZigZagEncode(static_cast<int64_t>(idDelta)));
+        WriteVarint(s, ZigZagEncode(QuantizeRange(e.x, kPosScale)));
+        WriteVarint(s, ZigZagEncode(QuantizeRange(e.y, kPosScale)));
+        WriteVarint(s, ZigZagEncode(QuantizeRange(e.z, kPosScale)));
+        WriteVarint(s, ZigZagEncode(QuantizeRange(e.yaw, kYawScale)));
     }
 }
 
@@ -139,8 +197,9 @@ core::Result<MsgSnapshot> MsgSnapshot::Read(core::Deserializer& d) {
             " exceeds limit " + std::to_string(kMaxSnapshotEntities));
     m.entityCount = count.Value();
     m.entities.reserve(m.entityCount);
+    uint64_t prevId = 0;
     for (uint32_t i = 0; i < m.entityCount; ++i) {
-        core::Result<SnapshotEntity> e = ReadEntity(d);
+        core::Result<SnapshotEntity> e = ReadEntity(d, prevId);
         if (!e.Ok()) return core::Result<MsgSnapshot>::Err(e.Error());
         m.entities.push_back(e.Value());
     }

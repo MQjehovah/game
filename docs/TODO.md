@@ -202,6 +202,8 @@
   汇报显存预算/用量；uniform setter 值比较 + 未变状态复用 UBO snapshot；Vulkan smoke 0 失败。
 - **2026-12-22 流式 BGM**：`PlayMusicStreamFromMemory` 增量解码（miniaudio decoder），
   Player 优先流式音乐并回退预解码；修复 `test_profiler` 悬空指针 flake；单测 878/878。
+- **2026-12-22 快照量化压缩（B13）**：协议 v7 实体 id 增量 varint + 位置/yaw 定点
+  zigzag varint；服务端碎片估算更新；单测 879/879、smoke 0 失败。
 
 ---
 
