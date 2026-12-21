@@ -78,6 +78,10 @@ public:
         PlayImpl(sound, volume, AudioBus::Music, false, {}, {}, {});
     }
 
+    void Play2D(const SoundFx& sound, float pan, float volume) override {
+        PlayImpl(sound, volume, AudioBus::Sfx, false, {}, {}, {}, pan, true);
+    }
+
     void Play3D(const SoundFx& sound, const math::Vec3& pos,
                 const math::Vec3& listenerPos, const math::Vec3& listenerForward,
                 float volume) override {
@@ -94,10 +98,19 @@ public:
         return busGains_[static_cast<size_t>(bus)];
     }
 
+    void SetMasterEffect(const MixEffectParams& params) override {
+        ma_spinlock_lock(&lock_);
+        masterEffect_ = params;
+        ma_spinlock_unlock(&lock_);
+    }
+
+    MixEffectParams MasterEffect() const override { return masterEffect_; }
+
 private:
     void PlayImpl(const SoundFx& sound, float volume, AudioBus bus, bool spatial,
                   const math::Vec3& pos, const math::Vec3& listenerPos,
-                  const math::Vec3& listenerForward) {
+                  const math::Vec3& listenerForward, float fixedPan = 0.0f,
+                  bool useFixedPan = false) {
         if (!available_ || sound.samples.empty()) return;
         float gain = volume * sound.volume;
         float pan = 0.0f;
@@ -110,6 +123,8 @@ private:
                 const math::Vec3 right = math::Cross(listenerForward, {0, 1, 0}).Normalized();
                 pan = math::Clamp(math::Dot(dir, right), -1.0f, 1.0f);
             }
+        } else if (useFixedPan) {
+            pan = math::Clamp(fixedPan, -1.0f, 1.0f);
         }
         ma_spinlock_lock(&lock_);
         if (voices_.size() >= kMaxVoices) voices_.erase(voices_.begin());
@@ -154,6 +169,7 @@ private:
     void Mix(int16_t* out, ma_uint32 frameCount) {
         ma_spinlock_lock(&lock_);
         MixVoicesStereo(voices_.data(), voices_.size(), out, frameCount);
+        masterEffectProcessor_.Process(out, frameCount, masterEffect_);
         for (size_t i = 0; i < voices_.size();) {
             if (!voices_[i].loop && voices_[i].pos >= voices_[i].sampleCount) {
                 // MOVE the tail voice into the finished slot: move transfers
@@ -177,6 +193,8 @@ private:
     volatile ma_spinlock lock_ = 0;
     std::vector<MixVoice> voices_;
     float busGains_[3] = {1.0f, 1.0f, 1.0f};
+    MixEffectParams masterEffect_;
+    MixEffectProcessor masterEffectProcessor_;
     std::atomic<bool> available_{false};
     bool deviceInitialized_ = false;
 };

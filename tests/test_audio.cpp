@@ -191,6 +191,51 @@ TEST(AudioMixerStereoPan) {
     CHECK_EQ(outR[1], 1000);  // full right
 }
 
+// Default master-effect params are a bit-exact bypass; the low-pass stage
+// attenuates a high-frequency alternating signal while keeping it smooth.
+TEST(AudioMixerMasterLowPass) {
+    std::vector<int16_t> frames(1024 * 2);
+    for (size_t f = 0; f < 1024; ++f) {
+        frames[f * 2] = (f & 1) ? -20000 : 20000;
+        frames[f * 2 + 1] = (f & 1) ? 20000 : -20000;
+    }
+    audio::MixEffectProcessor bypass;
+    std::vector<int16_t> unchanged = frames;
+    audio::MixEffectParams flat;
+    bypass.Process(unchanged.data(), 1024, flat);
+    CHECK(unchanged == frames);
+
+    audio::MixEffectProcessor lp;
+    audio::MixEffectParams params;
+    params.lowPassHz = 200.0f;
+    lp.Process(frames.data(), 1024, params);
+    // Alternating Nyquist-rate input is strongly attenuated by a 200 Hz
+    // one-pole filter and no longer swings rail to rail.
+    CHECK(std::abs(static_cast<int>(frames[1023 * 2])) < 2000);
+    CHECK(std::abs(static_cast<int>(frames[1023 * 2 + 1])) < 2000);
+}
+
+// Reverb adds a decaying delayed copy of the input at the configured delay.
+TEST(AudioMixerMasterReverb) {
+    std::vector<int16_t> frames(120 * 2, 0);
+    frames[0] = 10000;
+    frames[1] = 10000;
+    audio::MixEffectProcessor fx;
+    audio::MixEffectParams params;
+    params.reverbMix = 0.5f;
+    params.reverbFeedback = 0.5f;
+    params.reverbDelayMs = 1.0f; // ~44 frames at 44.1 kHz
+    fx.Process(frames.data(), 120, params);
+    const int direct = frames[0];
+    const int echo1 = frames[44 * 2];
+    const int echo2 = frames[88 * 2];
+    CHECK(direct > 7000);
+    CHECK(echo1 > 4500 && echo1 < 5500);
+    CHECK(echo2 > 2200 && echo2 < 2800);
+    CHECK(echo1 < direct);
+    CHECK(echo2 < echo1);
+}
+
 // P2-2: WAV loader parses 16-bit PCM mono and down-mixes stereo.
 TEST(AudioWavLoader) {
     const char* path = "smoke_tone.wav";

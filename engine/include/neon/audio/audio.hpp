@@ -3,6 +3,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "neon/audio/mixer.hpp"
 #include "neon/math/vec3.hpp"
 
 namespace neon::audio {
@@ -34,8 +35,17 @@ public:
     virtual void Play3D(const SoundFx& sound, const math::Vec3& pos,
                         const math::Vec3& listenerPos, const math::Vec3& listenerForward,
                         float volume = 1.0f) = 0;
+    // 2D positional audio: fixed pan in [-1,1] (-1 left .. +1 right).
+    // Backends without stereo mixing fall back to a centred Play.
+    virtual void Play2D(const SoundFx& sound, float pan, float volume = 1.0f) {
+        (void)pan;
+        Play(sound, volume);
+    }
     virtual void SetBusVolume(AudioBus bus, float gain) = 0;
     virtual float BusVolume(AudioBus bus) const = 0;
+    // Master-bus effect chain (low-pass + reverb). Default backends are no-ops.
+    virtual void SetMasterEffect(const MixEffectParams& params) { (void)params; }
+    virtual MixEffectParams MasterEffect() const { return {}; }
     virtual void StopAll() = 0;
     virtual bool Available() const = 0;
 };

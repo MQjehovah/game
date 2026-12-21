@@ -125,6 +125,15 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.2v 本轮新增：音频主总线效果链 + 2D 定点声道
+
+- `mixer.hpp` 新增 `MixEffectParams` / `MixEffectProcessor`：主总线可选一阶低通 +
+  交叉反馈延迟混响（默认参数逐位直通），纯 CPU 可单测。
+- `IAudioBackend` 新增 `Play2D(sound, pan, volume)` 与 `SetMasterEffect/MasterEffect`
+  （默认 no-op 兼容旧后端）；`MiniAudioBackend` 实现固定声像 2D 播放与主总线效果链，
+  `Mix` 回调在立体声混音后串接效果处理器。
+- 新增低通衰减与混响衰减 2 项单测：单测 874/874。
+
 ### 2.2u 本轮新增：Vulkan 异步 GPU 计时（与 GL 对等）
 
 - `VkBackend` 实现 `SupportsGpuTiming / GpuTimerBegin / GpuTimerEnd / GpuTimerLastMs`：

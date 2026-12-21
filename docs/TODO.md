@@ -191,6 +191,8 @@
   拓扑计划仅在 pass/开关变化时重算；单测 872/872、smoke 0 失败。
 - **2026-12-21 Vulkan GPU 计时**：`VkBackend` 时间戳查询池 + 帧级异步 harvest，
   `BENCH-GPU` 在 Vulkan 后端输出 scene/post ms；Vulkan 配置编译与 smoke/bench 验证通过。
+- **2026-12-21 音频效果链/2D 声像**：`MixEffectProcessor`（主总线低通 + 反馈混响）+
+  `Play2D` 固定声像 API 接入 miniaudio 后端；单测 874/874。
 
 ---
 
