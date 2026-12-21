@@ -125,6 +125,12 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.2r 本轮新增：网络每帧收包上限（D3 部分）
+
+- `GameServer::PumpNetwork` 与 `PlayerApp::PumpNetwork` 每帧最多处理 512 个 UDP 数据报，
+  其余留在 socket 缓冲区后续帧继续排空；洪水包不再能把整帧模拟/渲染卡死。
+- 单测 869/869 通过（后续继续：会话鉴权 / HMAC 防重放 / 快照量化）。
+
 ### 2.2q 本轮新增：Vulkan uniform 查找缓存 + UI 悬停反馈
 
 - Vulkan 后端 `FindUniformCached`：64 槽 thread-local 直映缓存（FNV-1a 哈希 +

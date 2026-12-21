@@ -183,6 +183,7 @@
 - **2026-12-21 Vulkan/UI 批**：Vulkan `FindUniformCached` 直映区 uniform 名称缓存；
   `UiDocument` 按钮悬停态（每 tick hover 命中 + 提亮填充/描边）；单测 869/869、
   编辑器 smoke 0 失败。
+- **2026-12-21 网络收包上限（D3）**：服务端/客户端 `PumpNetwork` 每帧最多 512 包。
 
 ---
 

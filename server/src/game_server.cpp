@@ -272,8 +272,12 @@ void GameServer::Step(uint64_t nowMs) {
 }
 
 void GameServer::PumpNetwork(uint64_t nowMs) {
+    // D3 hardening: bound the number of datagrams processed per server tick so
+    // a UDP flood cannot stall the simulation. Remaining packets stay queued
+    // in the socket buffer and are drained on subsequent ticks.
+    constexpr int kMaxPacketsPerPump = 512;
     uint8_t buf[kRecvBuf];
-    for (;;) {
+    for (int processed = 0; processed < kMaxPacketsPerPump; ++processed) {
         core::Result<net::RecvPacket> r = sock_.RecvFrom(buf, sizeof(buf));
         if (!r.Ok() || r.Value().size == 0) break;
         const net::NetAddress& from = r.Value().from;

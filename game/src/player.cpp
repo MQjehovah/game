@@ -969,7 +969,9 @@ void PlayerApp::PumpNetwork() {
         return;
     }
     uint8_t buf[4096];
-    for (;;) {
+    // Bound per-frame receive work so a flood cannot starve the client frame.
+    constexpr int kMaxPacketsPerPump = 512;
+    for (int processed = 0; processed < kMaxPacketsPerPump; ++processed) {
         core::Result<net::RecvPacket> r = clientSock_.RecvFrom(buf, sizeof(buf));
         if (!r.Ok() || r.Value().size == 0) break;
         // Unreliable snapshot datagrams carry a leading 0xF5 marker (they are
