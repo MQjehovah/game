@@ -125,6 +125,15 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.2x 本轮新增：主场景 RT 生命周期全面纳入 RenderTargetCache（C4 续）
+
+- HDR 颜色、MSAA、resolved depth、velocity 四个主场景 RT 也迁移到
+  `transientTargets_`（`kTargetHdr/HdrMsaa/HdrDepth/Velocity`），删除对应成员字段；
+  `RebuildHdrTargets` 改为描述符声明式 Acquire：尺寸/渲染比例/MSAA 变化自动销毁重建，
+  MSAA 关闭或 TAA 关闭时 Release；失败路径统一释放。
+- `DestroyHdrTargets` 仅做各 key Release + postGraph Destroy，不再手写 target 清理。
+- 单测 878/878（重跑一次确认 profiler 计时测试非确定性波动）；编辑器 smoke 0 失败。
+
 ### 2.2w 本轮新增：网络登录 HMAC-SHA256 挑战应答 + 防重放（D3）
 
 - 新增 `neon/net/auth.hpp/.cpp`：纯 C++ SHA-256 / HMAC-SHA256、常量时间比较、

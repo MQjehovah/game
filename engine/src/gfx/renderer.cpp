@@ -349,7 +349,7 @@ void Renderer::BeginFrame(const Color& clearColor, float clearDepth) {
     if (taaEnabled_) jitterPixels_ = TaaJitterOffset(taaFrame_++);
     else jitterPixels_ = {0.0f, 0.0f};
     RebuildHdrTargets();
-    if (hdrEnabled_ && hdrRT_.Valid()) {
+    if (hdrEnabled_ && HdrTarget().Valid()) {
         // Scene + sky draw into the (multisample when MSAA is active) HDR
         // target; the final composite (bloom -> backbuffer) happens in
         // EndFrame / CaptureFrame after resolving the MSAA samples.
@@ -358,10 +358,10 @@ void Renderer::BeginFrame(const Color& clearColor, float clearDepth) {
         // render into it at ITS size, the composite upscales to the window.
         backend_->SetViewport(0, 0, hdrW_, hdrH_);
         backend_->Clear(clearColor, clearDepth);
-        if (velocityEnabled_ && velocityRT_.Valid()) {
+        if (velocityEnabled_ && VelocityTarget().Valid()) {
             // Zero-filled: alpha 0 means "no moving object covers this pixel",
             // so the resolve falls back to depth reprojection there.
-            backend_->BindRenderTarget(velocityRT_);
+            backend_->BindRenderTarget(VelocityTarget());
             backend_->SetViewport(0, 0, hdrW_, hdrH_);
             backend_->Clear({0.0f, 0.0f, 0.0f, 0.0f}, 1.0f);
             RebindMainTarget();
@@ -717,18 +717,18 @@ static math::Vec2 TaaJitterOffset(int index) {
 
 void Renderer::ApplyTaa() {
     taaOutput_ = {};
-    if (!taaEnabled_ || !backend_ || !hdrRT_.Valid()) return;
+    if (!taaEnabled_ || !backend_ || !HdrTarget().Valid()) return;
     if (!taa_.Ready() && !taa_.Init(*backend_, hdrW_, hdrH_)) return;
     // Camera-only reprojection needs the resolved main-pass depth, which only
     // exists on the MSAA HDR path; without it temporal AA stays off (logged once
     // by SetTaaEnabled's caller-side state).
     if (!EnsureSoftDepth()) return;
     taa_.SetSharpen(taaSharpen_);
-    const TextureHandle depth = backend_->RenderTargetDepthTexture(hdrDepthRT_);
+    const TextureHandle depth = backend_->RenderTargetDepthTexture(HdrDepthTarget());
     if (!depth.Valid()) return;
     const bool valid = taaHistoryValid_ && prevViewProjValid_ &&
                        taa_.Width() == hdrW_ && taa_.Height() == hdrH_;
-    taaOutput_ = taa_.Resolve(*backend_, hdrRT_, depth, sceneState_.ViewProjection().Inverse(),
+    taaOutput_ = taa_.Resolve(*backend_, HdrTarget(), depth, sceneState_.ViewProjection().Inverse(),
                               prevViewProj_, postQuadMesh_, taaBlend_, valid,
                               VelocityTexture());
     prevViewProj_ = sceneState_.ViewProjection();
@@ -913,7 +913,7 @@ void Renderer::DrawMesh(const Mesh& mesh, const Material& material, const math::
     // with depth-write, so a moving translucent card would claim the velocity
     // of the pixels it covers (its own alpha-blended colour) and ghost the
     // moving object behind it; those surfaces fall back to depth reprojection.
-    if (prevModel && velocityEnabled_ && velocityRT_.Valid() && Program("velocity").Valid() &&
+    if (prevModel && velocityEnabled_ && VelocityTarget().Valid() && Program("velocity").Valid() &&
         !material.transparent)
         SubmitVelocity(mesh, model, *prevModel);
 
@@ -954,8 +954,8 @@ void Renderer::DrawMesh(const Mesh& mesh, const Material& material, const math::
         // enabled) so no new UBO slots are needed.
         static const bool refrOff = std::getenv("NEON_NO_WATER_REFRACTION") != nullptr;
         float refraction = 0.0f, absorb = 0.0f, refrEnabled = 0.0f;
-        if (!refrOff && transparentGrabbed_ && hdrDepthRT_.Valid()) {
-            const TextureHandle depthTex = backend_->RenderTargetDepthTexture(hdrDepthRT_);
+        if (!refrOff && transparentGrabbed_ && HdrDepthTarget().Valid()) {
+            const TextureHandle depthTex = backend_->RenderTargetDepthTexture(HdrDepthTarget());
             const TextureHandle sceneColor = transientTargets_.ColorTexture(kTargetSceneColor);
             if (depthTex.Valid() && sceneColor.Valid()) {
                 backend_->BindTexture(3, depthTex);
@@ -984,18 +984,18 @@ void Renderer::DrawMesh(const Mesh& mesh, const Material& material, const math::
 }
 
 TextureHandle Renderer::VelocityTexture() const {
-    if (!backend_ || !velocityRT_.Valid()) return {};
-    return backend_->RenderTargetColorTexture(velocityRT_);
+    if (!backend_ || !VelocityTarget().Valid()) return {};
+    return backend_->RenderTargetColorTexture(VelocityTarget());
 }
 
 void Renderer::SubmitVelocity(const Mesh& mesh, const math::Mat4& model,
                               const math::Mat4& prevModel) {
     // Motion vectors are only RECORDED here; the whole batch is rasterized by
-    // one pass per frame (FlushVelocityPass). Binding velocityRT_ per object
+    // one pass per frame (FlushVelocityPass). Binding VelocityTarget() per object
     // used to switch targets twice per moving object, and every switch flushes
     // and submits the command buffer in the Vulkan backend - two GPU stalls
     // and one dropped pending clear per object, per frame.
-    if (!velocityEnabled_ || !velocityRT_.Valid() || !Program("velocity").Valid()) return;
+    if (!velocityEnabled_ || !VelocityTarget().Valid() || !Program("velocity").Valid()) return;
     velocityBatch_.push_back({mesh.Handle(), model, prevModel});
 }
 
@@ -1005,8 +1005,8 @@ void Renderer::FlushVelocityPass() {
     std::vector<VelocityDraw> batch;
     batch.swap(velocityBatch_);
     if (!hdrEnabled_ || hdrW_ <= 0 || hdrH_ <= 0) return;
-    if (!velocityEnabled_ || !velocityRT_.Valid() || !Program("velocity").Valid()) return;
-    backend_->BindRenderTarget(velocityRT_);
+    if (!velocityEnabled_ || !VelocityTarget().Valid() || !Program("velocity").Valid()) return;
+    backend_->BindRenderTarget(VelocityTarget());
     backend_->SetViewport(0, 0, hdrW_, hdrH_);
     // The pass owns this target: clear colour (alpha 0 = 'no moving object
     // covers this pixel', so the TAA resolve falls back to depth
@@ -1067,7 +1067,7 @@ void Renderer::DrawDecal(const Mesh& mesh, const Material& material, const math:
     const Camera& cam = sceneState_.ActiveCamera();
     backend_->SetUniformFloat("uNear", cam.nearPlane);
     backend_->SetUniformFloat("uFar", cam.farPlane);
-    const TextureHandle sceneDepth = backend_->RenderTargetDepthTexture(hdrDepthRT_);
+    const TextureHandle sceneDepth = backend_->RenderTargetDepthTexture(HdrDepthTarget());
     // Unit 24 (0..4 material maps, 5..19 shadows, 20..22 IBL, 23 normal map):
     // reusing the IBL unit would leave a stale depth binding behind when the
     // cached scene-uniform upload is skipped for the next lit draw.
@@ -1124,7 +1124,7 @@ void Renderer::DrawSkinnedMesh(const Mesh& mesh, const Material& material,
     // Step E2: entity-level motion vector (rest-pose geometry through the current
     // and previous entity transform). Per-bone deformation is not captured yet,
     // so a limb swinging in place still relies on the neighbourhood clamp.
-    if (prevModel && velocityEnabled_ && velocityRT_.Valid() && Program("velocity").Valid())
+    if (prevModel && velocityEnabled_ && VelocityTarget().Valid() && Program("velocity").Valid())
         SubmitVelocity(mesh, model, *prevModel);
 
     ShaderHandle shader = material.shader.Valid() ? material.shader : Program("lit_skinned");
@@ -1314,7 +1314,7 @@ void Renderer::DrawBillboards(const math::Vec3* positions, const float* sizes,
     backend_->SetDepthTest(sceneState_.DepthAvailable(), false);
     backend_->SetCullMode(CullMode::None);
     if (soft) {
-        backend_->BindTexture(22, backend_->RenderTargetDepthTexture(hdrDepthRT_));
+        backend_->BindTexture(22, backend_->RenderTargetDepthTexture(HdrDepthTarget()));
         backend_->SetUniformInt("uSceneDepth", 22);
         backend_->SetUniformVec2("uScreenSize",
                                  {static_cast<float>(hdrW_), static_cast<float>(hdrH_)});
@@ -1463,7 +1463,7 @@ void Renderer::SetSceneViewport(float x, float y, float w, float h) {
     // smaller than the window; re-apply the rect in render-target pixels. The 2D
     // mapping above stays in window pixels (HUD/text layout is unaffected).
     const float s = EffectiveRenderScale();
-    if (s != 1.0f && hdrEnabled_ && hdrRT_.Valid()) {
+    if (s != 1.0f && hdrEnabled_ && HdrTarget().Valid()) {
         backend_->SetViewport(static_cast<int>(x * s), static_cast<int>(y * s),
                               std::max(static_cast<int>(w * s), 1),
                               std::max(static_cast<int>(h * s), 1));
@@ -1472,7 +1472,7 @@ void Renderer::SetSceneViewport(float x, float y, float w, float h) {
 
 void Renderer::ResetSceneViewport() {
     draw2d_.ResetSceneViewport();
-    if (hdrEnabled_ && hdrRT_.Valid()) backend_->SetViewport(0, 0, hdrW_, hdrH_);
+    if (hdrEnabled_ && HdrTarget().Valid()) backend_->SetViewport(0, 0, hdrW_, hdrH_);
 }
 
 float Renderer::SceneAspect() const {
@@ -1495,18 +1495,30 @@ void Renderer::RebuildHdrTargets() {
     const int sh = std::max(
         static_cast<int>(std::lround(static_cast<double>(screenH_) * scale)), 1);
     const bool wantVelocity = velocityEnabled_ && Program("velocity").Valid();
-    if (hdrRT_.Valid() && hdrW_ == sw && hdrH_ == sh &&
-        velocityRT_.Valid() == wantVelocity)
+    if (HdrTarget().Valid() && hdrW_ == sw && hdrH_ == sh &&
+        VelocityTarget().Valid() == wantVelocity)
         return;
-    DestroyHdrTargets();
     const int hw = std::max(sw / 2, 1);
     const int hh = std::max(sh / 2, 1);
     const int qw = std::max(sw / 4, 1);
     const int qh = std::max(sh / 4, 1);
-    hdrRT_ = backend_->CreateRenderTarget(sw, sh, true);
-    if (!hdrRT_.Valid()) {
+    // The cache owns create / recreate-on-descriptor-change / release. When the
+    // size or feature set changes the old GPU targets are destroyed and the
+    // fresh ones are returned here; post targets are rebuilt below.
+    RenderTargetDesc hdrDesc;
+    hdrDesc.width = sw;
+    hdrDesc.height = sh;
+    hdrDesc.floatColor = true;
+    bool hdrRecreated = false;
+    const RenderTargetHandle hdr =
+        transientTargets_.Acquire(*backend_, kTargetHdr, hdrDesc, &hdrRecreated);
+    if (!hdr.Valid()) {
         NEON_LOG_CAT(neon::core::LogCategory::Gfx, neon::core::LogLevel::Error,
                      "Renderer: HDR target %dx%d creation failed -> HDR/bloom disabled", sw, sh);
+        transientTargets_.Release(*backend_, kTargetHdr);
+        transientTargets_.Release(*backend_, kTargetHdrMsaa);
+        transientTargets_.Release(*backend_, kTargetHdrDepth);
+        transientTargets_.Release(*backend_, kTargetVelocity);
         hdrEnabled_ = false;
         return;
     }
@@ -1519,19 +1531,35 @@ void Renderer::RebuildHdrTargets() {
         msaaEnabled_ = TestMsaaCapability();
     }
     if (msaaEnabled_) {
-        // MSAA scene target: resolves into hdrRT_ (the post-chain source)
-        // before the graph executes. Only the HDR main target is multisampled.
-        hdrMsaaRT_ = backend_->CreateRenderTarget(sw, sh, true, msaaSamples_);
-        if (!hdrMsaaRT_.Valid()) {
+        // MSAA scene target: resolves into the HDR target (the post-chain
+        // source) before the graph executes. Only the HDR main target is
+        // multisampled.
+        RenderTargetDesc msDesc;
+        msDesc.width = sw;
+        msDesc.height = sh;
+        msDesc.floatColor = true;
+        msDesc.samples = msaaSamples_;
+        const RenderTargetHandle ms =
+            transientTargets_.Acquire(*backend_, kTargetHdrMsaa, msDesc);
+        if (!ms.Valid()) {
             NEON_LOG_CAT(neon::core::LogCategory::Gfx, neon::core::LogLevel::Warn,
                          "Renderer: MSAA target %dx%d (samples=%d) failed -> single-sample HDR",
                          sw, sh, msaaSamples_);
             msaaEnabled_ = false;
+            transientTargets_.Release(*backend_, kTargetHdrMsaa);
         } else {
             // B4: resolve the MSAA depth into a sampleable depth target so the
             // post chain can reuse the main pass depth (no caster redraw).
-            hdrDepthRT_ = backend_->CreateDepthTarget(sw, sh);
+            RenderTargetDesc depthDesc;
+            depthDesc.width = sw;
+            depthDesc.height = sh;
+            depthDesc.depth = true;
+            transientTargets_.Acquire(*backend_, kTargetHdrDepth, depthDesc);
         }
+    }
+    if (!msaaEnabled_) {
+        transientTargets_.Release(*backend_, kTargetHdrMsaa);
+        transientTargets_.Release(*backend_, kTargetHdrDepth);
     }
     hdrW_ = sw;
     hdrH_ = sh;
@@ -1543,8 +1571,15 @@ void Renderer::RebuildHdrTargets() {
     if (taaEnabled_) taa_.Init(*backend_, hdrW_, hdrH_);
     // Step E2: motion-vector target, same size as the render resolution. Only
     // allocated while temporal AA is on (it is the only consumer).
-    if (velocityEnabled_ && Program("velocity").Valid())
-        velocityRT_ = backend_->CreateRenderTarget(sw, sh, true);
+    if (wantVelocity) {
+        RenderTargetDesc vDesc;
+        vDesc.width = sw;
+        vDesc.height = sh;
+        vDesc.floatColor = true;
+        transientTargets_.Acquire(*backend_, kTargetVelocity, vDesc);
+    } else {
+        transientTargets_.Release(*backend_, kTargetVelocity);
+    }
     // Every post target (bloom pyramid + depth/AO/blur/vol/SSR) lives in the
     // unified post graph's transient pool: rebuild the graph at the new
     // resolution (Destroy first releases the old graph's GPU allocations).
@@ -1579,17 +1614,15 @@ void Renderer::RebuildHdrTargets() {
 }
 
 void Renderer::DestroyHdrTargets() {
-    auto destroy = [this](RenderTargetHandle& t) {
-        if (t.Valid() && backend_) backend_->DestroyRenderTarget(t);
-        t = {};
-    };
-    destroy(velocityRT_);
-    destroy(hdrMsaaRT_);
-    destroy(hdrDepthRT_);
-    destroy(hdrRT_);
-    // The post pyramid targets are owned by the FrameGraph pool; release every
-    // allocation it still holds (also covers a pending result).
-    if (backend_) postGraph_.Destroy(*backend_);
+    if (backend_) {
+        transientTargets_.Release(*backend_, kTargetVelocity);
+        transientTargets_.Release(*backend_, kTargetHdrMsaa);
+        transientTargets_.Release(*backend_, kTargetHdrDepth);
+        transientTargets_.Release(*backend_, kTargetHdr);
+        // The post pyramid targets are owned by the FrameGraph pool; release
+        // every allocation it still holds (also covers a pending result).
+        postGraph_.Destroy(*backend_);
+    }
     hdrW_ = 0;
     hdrH_ = 0;
 }
@@ -1696,13 +1729,13 @@ bool Renderer::TestMsaaCapability() {
 
 void Renderer::ResolveMainTarget() {
     depthResolved_ = false;
-    if (msaaEnabled_ && hdrMsaaRT_.Valid() && hdrRT_.Valid()) {
-        backend_->ResolveRenderTarget(hdrMsaaRT_, hdrRT_);
+    if (msaaEnabled_ && HdrMsaaTarget().Valid() && HdrTarget().Valid()) {
+        backend_->ResolveRenderTarget(HdrMsaaTarget(), HdrTarget());
         // B4: also resolve the depth so the post chain reuses the main pass depth
         // (returns false on backends/drivers that cannot resolve depth, in which
         // case the depth pass falls back to redrawing the casters).
-        if (hdrDepthRT_.Valid()) {
-            depthResolved_ = backend_->ResolveDepth(hdrMsaaRT_, hdrDepthRT_);
+        if (HdrDepthTarget().Valid()) {
+            depthResolved_ = backend_->ResolveDepth(HdrMsaaTarget(), HdrDepthTarget());
             // A failing resolve flips the frame back to the caster fallback
             // (PostDepthReuseOk) instead of silently losing the AO chain.
             if (!depthResolved_) depthResolveSupported_ = false;
@@ -1714,17 +1747,17 @@ bool Renderer::EnsureSoftDepth() {
     if (softDepthReady_) return true;
     softDepthReady_ = true; // try once per frame regardless of outcome
     // Soft particles need a sampleable depth texture. Only the MSAA HDR path
-    // keeps a depth target (hdrDepthRT_); the single-sample path has a bare
+    // keeps a depth target (HdrDepthTarget()); the single-sample path has a bare
     // depth RBO, so soft particles are simply disabled there.
-    if (!hdrEnabled_ || !hdrMsaaRT_.Valid() || !hdrDepthRT_.Valid()) return false;
-    if (!backend_->ResolveDepth(hdrMsaaRT_, hdrDepthRT_)) return false; // restores currentFBO_
-    if (!backend_->RenderTargetDepthTexture(hdrDepthRT_).Valid()) return false;
+    if (!hdrEnabled_ || !HdrMsaaTarget().Valid() || !HdrDepthTarget().Valid()) return false;
+    if (!backend_->ResolveDepth(HdrMsaaTarget(), HdrDepthTarget())) return false; // restores currentFBO_
+    if (!backend_->RenderTargetDepthTexture(HdrDepthTarget()).Valid()) return false;
     return true;
 }
 
 void Renderer::RebindMainTarget() {
-    if (hdrEnabled_ && hdrRT_.Valid()) {
-        backend_->BindRenderTarget(msaaEnabled_ && hdrMsaaRT_.Valid() ? hdrMsaaRT_ : hdrRT_);
+    if (hdrEnabled_ && HdrTarget().Valid()) {
+        backend_->BindRenderTarget(msaaEnabled_ && HdrMsaaTarget().Valid() ? HdrMsaaTarget() : HdrTarget());
     } else {
         backend_->BindDefaultTarget();
     }
@@ -1735,7 +1768,7 @@ PostGraph::FrameParams Renderer::MakePostParams(bool chains) const {
     // Step E: the post chain reads the temporally accumulated image when the
     // resolve produced one (the diagnostic comparisons force chains=false and
     // always see the raw scene colour).
-    p.hdrScene = (chains && taaEnabled_ && taaOutput_.Valid()) ? taaOutput_ : hdrRT_;
+    p.hdrScene = (chains && taaEnabled_ && taaOutput_.Valid()) ? taaOutput_ : HdrTarget();
     p.hdrW = hdrW_;
     p.hdrH = hdrH_;
     // Depth pre-pass is needed by SSAO/SSR and by the composite's volumetric
@@ -1747,8 +1780,8 @@ PostGraph::FrameParams Renderer::MakePostParams(bool chains) const {
                              sceneState_.VolumetricFogEnabled());
     // B4: when the main pass depth was resolved, feed it to the depth pass (which
     // then encodes it fullscreen instead of redrawing the casters).
-    if (depthResolved_ && hdrDepthRT_.Valid())
-        p.depthTexture = backend_->RenderTargetDepthTexture(hdrDepthRT_);
+    if (depthResolved_ && HdrDepthTarget().Valid())
+        p.depthTexture = backend_->RenderTargetDepthTexture(HdrDepthTarget());
     p.ssaoPass = chains && ssaoEnabled_ &&
                  (p.depthTexture.Valid() || !ssaoCasters_.empty());
     p.volumetricPass = chains && volumetricEnabled_;
@@ -1810,7 +1843,7 @@ PostGraph::FrameParams Renderer::MakePostParams(bool chains) const {
 
 void Renderer::CompositeSceneToBackbuffer() {
     core::ScopedTimer compositeTimer("post.composite");
-    if (!hdrEnabled_ || !hdrRT_.Valid()) {
+    if (!hdrEnabled_ || !HdrTarget().Valid()) {
         Flush2D();
         return;
     }
@@ -1818,7 +1851,7 @@ void Renderer::CompositeSceneToBackbuffer() {
     // The scene rendered into the (possibly multisample) HDR target; resolve
     // into the single-sample source before any pass samples it.
     // Every recorded motion vector is rasterized in ONE pass before anything
-    // samples velocityRT_ (the TAA resolve below).
+    // samples VelocityTarget() (the TAA resolve below).
     FlushVelocityPass();
     ResolveMainTarget();
     // Step E: temporal resolve before the post chain (bloom/composite read the
@@ -1836,7 +1869,7 @@ void Renderer::CompositeSceneToBackbuffer() {
 }
 
 void Renderer::EndScene() {
-    if (!hdrEnabled_ || !hdrRT_.Valid()) return; // legacy: 2D already to backbuffer
+    if (!hdrEnabled_ || !HdrTarget().Valid()) return; // legacy: 2D already to backbuffer
     // Render this frame's planar water reflection for the NEXT frame to sample
     // (before the composite; restores the main HDR target when done).
     RenderPlanarReflection();
@@ -1865,7 +1898,7 @@ void Renderer::CompositeFrame() {
 
 bool Renderer::CaptureBloomComparison(std::vector<uint8_t>& bloomOff,
                                       std::vector<uint8_t>& bloomOn) {
-    if (!backend_ || !hdrEnabled_ || !hdrRT_.Valid()) return false;
+    if (!backend_ || !hdrEnabled_ || !HdrTarget().Valid()) return false;
     const bool savedBloom = bloomEnabled_;
     // Both captures composite the same (resolved) HDR target WITHOUT the 2D
     // overlay, so the two buffers differ only by the bloom term; the HUD is
@@ -1887,7 +1920,7 @@ bool Renderer::CaptureBloomComparison(std::vector<uint8_t>& bloomOff,
 
 bool Renderer::CaptureTonemapComparison(std::vector<uint8_t>& clamped,
                                         std::vector<uint8_t>& tonemapped) {
-    if (!backend_ || !hdrEnabled_ || !hdrRT_.Valid()) return false;
+    if (!backend_ || !hdrEnabled_ || !HdrTarget().Valid()) return false;
     const bool savedTonemap = tonemapEnabled_;
     // Same-frame diff of the tone-mapping operator: composite the SAME
     // resolved HDR target twice, once with ACES+exposure and once with the
@@ -1998,7 +2031,7 @@ void Renderer::DrawGBufferCasters(const math::Mat4& viewProj) {
 }
 
 void Renderer::BeginTransparentPass() {
-    if (!hdrEnabled_ || !hdrRT_.Valid()) return;
+    if (!hdrEnabled_ || !HdrTarget().Valid()) return;
     // Make the opaque image single-sample + current (ResolveMainTarget is a
     // no-op without MSAA), then copy the colour and resolve the depth so the
     // water program can sample what is behind the surface.
@@ -2010,8 +2043,8 @@ void Renderer::BeginTransparentPass() {
     const RenderTargetHandle copy =
         transientTargets_.Acquire(*backend_, kTargetSceneColor, desc);
     const TextureHandle colorTex = transientTargets_.ColorTexture(kTargetSceneColor);
-    if (copy.Valid() && colorTex.Valid()) backend_->ResolveRenderTarget(hdrRT_, copy);
-    EnsureSoftDepth(); // resolves the main depth to hdrDepthRT_ (no-op if MSAA off)
+    if (copy.Valid() && colorTex.Valid()) backend_->ResolveRenderTarget(HdrTarget(), copy);
+    EnsureSoftDepth(); // resolves the main depth to HdrDepthTarget() (no-op if MSAA off)
     transparentGrabbed_ = colorTex.Valid();
 }
 

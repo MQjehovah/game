@@ -442,7 +442,7 @@ public:
     // True when this frame is writing per-object motion vectors (TAA active and
     // the velocity target exists). Hosts poll this to skip per-object transform
     // tracking when the buffer would be ignored anyway.
-    bool VelocityEnabled() const { return velocityEnabled_ && velocityRT_.Valid(); }
+    bool VelocityEnabled() const { return velocityEnabled_ && VelocityTarget().Valid(); }
     TextureHandle VelocityTexture() const;
     void DrawMeshInstanced(const Mesh& mesh, const Material& material, const math::Mat4* models,
                            uint32_t count, bool frustumCull = true);
@@ -660,7 +660,7 @@ private:
     void ConnectSubsystems();
 
     // HDR + bloom post-processing.
-    // (Re)creates the main-scene HDR targets (hdrRT_/hdrMsaaRT_) at the current
+    // (Re)creates the main-scene HDR targets (HdrTarget()/HdrMsaaTarget()) at the current
     // window resolution and rebuilds the unified post-processing FrameGraph
     // (postGraph_) at that resolution. Called from BeginFrame when the size
     // changed; the post graph's transient targets (bloom pyramid / depth/AO/
@@ -684,8 +684,8 @@ private:
     // Records BEFORE the main-camera frustum cull so off-screen casters still
     // affect the visible region; honours material.castShadow / transparency.
     void RecordShadowCasters(const ShadowSystem::ShadowDraw& caster, const Material& material);
-    // Rasterizes every recorded motion vector into velocityRT_ in ONE pass, then
-    // rebinds the main target. Called before the TAA resolve samples velocityRT_.
+    // Rasterizes every recorded motion vector into VelocityTarget() in ONE pass, then
+    // rebinds the main target. Called before the TAA resolve samples VelocityTarget().
     void FlushVelocityPass();
     void RestoreSceneViewport();
     // Builds the per-frame post graph input from the current renderer state.
@@ -730,8 +730,8 @@ private:
     // SSAO/SSR colour-depth path reuses it and the caster fallback list is not
     // collected at all.
     bool PostDepthReuseOk() const {
-        return depthResolveSupported_ && msaaEnabled_ && hdrMsaaRT_.Valid() &&
-               hdrDepthRT_.Valid();
+        return depthResolveSupported_ && msaaEnabled_ && HdrMsaaTarget().Valid() &&
+               HdrDepthTarget().Valid();
     }
     // Composite HDR (+ bloom) to the backbuffer with the composite shader.
     // Runs the whole unified post chain (postGraph_) once: the SSAO/vol/SSR/
@@ -809,24 +809,27 @@ private:
     // the whole block on every draw. Cleared when it grows past shader churn.
     std::unordered_map<uint32_t, uint64_t> sceneUniformProgramStamps_;
 
-    // HDR scene target (window size, RGBA16F). hdrMsaaRT_ is the 4x/2x
-    // multisample target the scene renders into when MSAA is active; hdrRT_ is
-    // the single-sample target the MSAA target is resolved into and the source
-    // the post chain samples from. Both are MAIN-SCENE targets owned by the
-    // renderer (the scene draws into them); every post target (bloom pyramid /
-    // depth/AO/vol/SSR) lives in postGraph_'s FrameGraph transient pool.
-    RenderTargetHandle hdrRT_;
-    RenderTargetHandle hdrMsaaRT_;
-    // B4: single-sample depth target resolved from the MSAA HDR depth so the post
-    // chain can sample the main pass depth instead of redrawing the casters.
-    RenderTargetHandle hdrDepthRT_;
-    // Renderer-owned auxiliary targets (planar reflection, opaque-scene colour
-    // grab). The cache creates them on first use, re-creates on descriptor
-    // change (resize / render-scale switch) and releases targets that stop
-    // being used automatically.
+    // Renderer-owned targets (HDR scene, MSAA scene, resolved depth, velocity,
+    // planar reflection, opaque-scene grab) all live in transientTargets_:
+    // the cache creates them on first use, re-creates on descriptor change
+    // (resize / render-scale switch) and releases unused targets automatically.
     static constexpr uint32_t kTargetReflection = 1;
     static constexpr uint32_t kTargetSceneColor = 2;
+    static constexpr uint32_t kTargetHdr = 3;
+    static constexpr uint32_t kTargetHdrMsaa = 4;
+    static constexpr uint32_t kTargetHdrDepth = 5;
+    static constexpr uint32_t kTargetVelocity = 6;
     RenderTargetCache transientTargets_;
+    // HDR scene target (render resolution, RGBA16F). HdrMsaaTarget() is the
+    // 4x/2x multisample target the scene renders into when MSAA is active;
+    // HdrTarget() is the single-sample target it resolves into and the source
+    // the post chain samples from.
+    RenderTargetHandle HdrTarget() const { return transientTargets_.Get(kTargetHdr); }
+    RenderTargetHandle HdrMsaaTarget() const { return transientTargets_.Get(kTargetHdrMsaa); }
+    // B4: single-sample depth target resolved from the MSAA HDR depth so the post
+    // chain can sample the main pass depth instead of redrawing the casters.
+    RenderTargetHandle HdrDepthTarget() const { return transientTargets_.Get(kTargetHdrDepth); }
+    RenderTargetHandle VelocityTarget() const { return transientTargets_.Get(kTargetVelocity); }
     // Planar water reflection target (half-res float) + the VP used to render it.
     math::Mat4 reflectionVP_ = math::Mat4::Identity();
     bool reflectionReady_ = false; // a valid reflection exists (from last frame)
@@ -843,7 +846,7 @@ private:
     // G1-5 SSAO/volumetric/SSR/depth + Task 2 bloom + Task 4 composite: one
     // unified post-processing FrameGraph. The depth/AO/blur/vol/ssr targets and
     // the bloom pyramid live in its transient pool; the composite pass reads
-    // the scene HDR (hdrRT_, injected as the external input) plus each chain's
+    // the scene HDR (HdrTarget(), injected as the external input) plus each chain's
     // final and draws the result to the backbuffer. hdrScene is resolved (MSAA)
     // before Execute.
     PostGraph postGraph_;
@@ -900,8 +903,8 @@ private:
     // -1 = unresolved (probe NEON_SHADOW_DEBUG once), 0 = off, 1 = shadow-factor view.
     int shadowDebug_ = -1;
     bool taaEnabled_ = false;
-    // Step E2 motion-vector pass (only allocated/used while TAA is on).
-    RenderTargetHandle velocityRT_;
+    // Step E2 motion-vector pass target lives in transientTargets_
+    // (kTargetVelocity) while TAA is on.
     // One entry per moving object, replayed by FlushVelocityPass (the colour
     // pass order is unaffected: velocity rasterizes into its own target).
     struct VelocityDraw {

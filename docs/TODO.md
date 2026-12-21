@@ -196,6 +196,8 @@
 - **2026-12-21 网络登录鉴权（D3）**：HMAC-SHA256 挑战应答 `MsgAuthChallenge` +
   `MsgLogin` 标签/nonce；服务端一次性 nonce 消费防重放，`--auth-secret` 开关；
   单测 878/878、smoke 0 失败。
+- **2026-12-21 主场景 RT 生命周期（C4 续）**：HDR/MSAA/Depth/Velocity 四个主 RT 迁移
+  `RenderTargetCache`，删除手写字段与释放逻辑；smoke 0 失败。
 
 ---
 
