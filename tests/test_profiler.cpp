@@ -14,10 +14,16 @@ struct FakeClock {
     void Advance(double ms) { now += ms; }
 };
 
-const core::Profiler::Sample* FindSample(const core::Profiler& p, uint64_t frame) {
-    for (const auto& s : p.Ring())
-        if (s.frame == frame) return &s;
-    return nullptr;
+// Copies the matching sample out: Ring() returns a temporary vector, so
+// returning a pointer into it would dangle (and flaked on the stack reuse).
+bool FindSample(const core::Profiler& p, uint64_t frame, core::Profiler::Sample& out) {
+    for (const auto& s : p.Ring()) {
+        if (s.frame == frame) {
+            out = s;
+            return true;
+        }
+    }
+    return false;
 }
 
 } // namespace
@@ -42,9 +48,9 @@ TEST(ProfilerScopedTiming) {
     }
     p.EndFrame();
 
-    const core::Profiler::Sample* s = FindSample(p, 1);
-    CHECK(s != nullptr);
-    if (!s) return;
+    core::Profiler::Sample found;
+    CHECK(FindSample(p, 1, found));
+    const core::Profiler::Sample* s = &found;
     CHECK_NEAR(s->totalMs, 0.5 + 1.5 + 0.25 + 2.0, 1e-6);
     CHECK_EQ(s->slotCount, 2);
     if (s->slotCount != 2) return;
@@ -81,9 +87,9 @@ TEST(ProfilerSlotAccumulates) {
     p.AddTiming("manual", 0.25);
     p.EndFrame();
 
-    const core::Profiler::Sample* s = FindSample(p, 2);
-    CHECK(s != nullptr);
-    if (!s) return;
+    core::Profiler::Sample found;
+    CHECK(FindSample(p, 2, found));
+    const core::Profiler::Sample* s = &found;
     CHECK_EQ(s->slotCount, 2);
     if (s->slotCount != 2) return;
     CHECK_EQ(std::string(s->slots[0].name), std::string("draw"));
