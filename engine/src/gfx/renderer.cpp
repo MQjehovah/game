@@ -1495,16 +1495,16 @@ void Renderer::RebuildHdrTargets() {
     const int sh = std::max(
         static_cast<int>(std::lround(static_cast<double>(screenH_) * scale)), 1);
     const bool wantVelocity = velocityEnabled_ && Program("velocity").Valid();
-    if (HdrTarget().Valid() && hdrW_ == sw && hdrH_ == sh &&
-        VelocityTarget().Valid() == wantVelocity)
-        return;
+    bool needRebuild = !(HdrTarget().Valid() && hdrW_ == sw && hdrH_ == sh &&
+                         VelocityTarget().Valid() == wantVelocity);
     const int hw = std::max(sw / 2, 1);
     const int hh = std::max(sh / 2, 1);
     const int qw = std::max(sw / 4, 1);
     const int qh = std::max(sh / 4, 1);
-    // The cache owns create / recreate-on-descriptor-change / release. When the
-    // size or feature set changes the old GPU targets are destroyed and the
-    // fresh ones are returned here; post targets are rebuilt below.
+    // The cache owns create / recreate-on-descriptor-change / release. Acquire
+    // also marks the targets used this frame: editor hosts can call BeginFrame
+    // more than once per displayed frame, and skipping Acquire entirely would
+    // let the cache's unused-target sweep release the live HDR targets.
     RenderTargetDesc hdrDesc;
     hdrDesc.width = sw;
     hdrDesc.height = sh;
@@ -1521,6 +1521,37 @@ void Renderer::RebuildHdrTargets() {
         transientTargets_.Release(*backend_, kTargetVelocity);
         hdrEnabled_ = false;
         return;
+    }
+    if (!needRebuild && hdrRecreated) needRebuild = true;
+    if (!needRebuild) {
+        bool changed = false;
+        if (msaaEnabled_ && msaaSamples_ > 0) {
+            RenderTargetDesc msDesc;
+            msDesc.width = sw;
+            msDesc.height = sh;
+            msDesc.floatColor = true;
+            msDesc.samples = msaaSamples_;
+            bool msRecreated = false;
+            transientTargets_.Acquire(*backend_, kTargetHdrMsaa, msDesc, &msRecreated);
+            changed |= msRecreated;
+            RenderTargetDesc depthDesc;
+            depthDesc.width = sw;
+            depthDesc.height = sh;
+            depthDesc.depth = true;
+            bool depthRecreated = false;
+            transientTargets_.Acquire(*backend_, kTargetHdrDepth, depthDesc, &depthRecreated);
+            changed |= depthRecreated;
+        }
+        if (wantVelocity) {
+            RenderTargetDesc vDesc;
+            vDesc.width = sw;
+            vDesc.height = sh;
+            vDesc.floatColor = true;
+            bool velRecreated = false;
+            transientTargets_.Acquire(*backend_, kTargetVelocity, vDesc, &velRecreated);
+            changed |= velRecreated;
+        }
+        if (!changed) return;
     }
     // MSAA request is re-evaluated here (not only in Init) so SetMsaaEnabled /
     // SetQuality take effect at runtime. A freshly requested sample count resets
