@@ -833,6 +833,31 @@ public:
 
     const char* Name() const override { return "Vulkan 1.1 (volk)"; }
 
+    // G6-1 parity with GL: report device-local heap budget and current usage.
+    // Uses VK_EXT_memory_budget when the device exposes it; otherwise reports
+    // the total device-local heap size with zero usage.
+    GpuMemStats GpuMemory() const override {
+        GpuMemStats out;
+        if (!physicalDevice_) return out;
+        VkPhysicalDeviceMemoryBudgetPropertiesEXT budget{};
+        budget.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
+        VkPhysicalDeviceMemoryProperties2 props2{};
+        props2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2;
+        if (memoryBudgetSupported_) props2.pNext = &budget;
+        vkGetPhysicalDeviceMemoryProperties2(physicalDevice_, &props2);
+        for (uint32_t i = 0; i < props2.memoryProperties.memoryHeapCount; ++i) {
+            const VkMemoryHeap& heap = props2.memoryProperties.memoryHeaps[i];
+            if ((heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) == 0) continue;
+            if (memoryBudgetSupported_) {
+                out.totalBytes += budget.heapBudget[i];
+                out.usedBytes += budget.heapUsage[i];
+            } else {
+                out.totalBytes += heap.size;
+            }
+        }
+        return out;
+    }
+
     // ------------------------------------------------------------------
     // Render targets
     // ------------------------------------------------------------------
@@ -1584,27 +1609,39 @@ public:
         currentProgramId_ = shader.id;
     }
 
+    // Writes only when the value actually changed, so the uniform snapshot can
+    // reuse the previous UBO slice for consecutive draws with identical state.
+    bool WriteUniformBytes(uint32_t offset, const void* data, size_t bytes) {
+        uint8_t* dst = uniforms_ + offset;
+        if (std::memcmp(dst, data, bytes) == 0) return false;
+        std::memcpy(dst, data, bytes);
+        uniformsDirty_ = true;
+        return true;
+    }
+
     void SetUniformMat4(const char* name, const math::Mat4& value) override {
         const UniEntry* e = FindUniformCached(name);
         if (!e || e->kind != UniKind::Mat4) return;
-        TransposeMat4(reinterpret_cast<float*>(uniforms_ + e->offset), value.Data());
-        uniformsDirty_ = true;
+        float tmp[16];
+        TransposeMat4(tmp, value.Data());
+        WriteUniformBytes(e->offset, tmp, sizeof(tmp));
     }
 
     void SetUniformMat4Array(const char* name, const float* values, int count) override {
         const UniEntry* e = FindUniformCached(name);
         if (!e || e->kind != UniKind::Mat4Arr || !values || count <= 0) return;
         const int n = std::min(count, e->count);
-        float* dst = reinterpret_cast<float*>(uniforms_ + e->offset);
-        for (int i = 0; i < n; ++i) TransposeMat4(dst + i * 16, values + i * 16);
-        uniformsDirty_ = true;
+        for (int i = 0; i < n; ++i) {
+            float tmp[16];
+            TransposeMat4(tmp, values + i * 16);
+            WriteUniformBytes(e->offset + static_cast<uint32_t>(i) * 64u, tmp, sizeof(tmp));
+        }
     }
 
     void SetUniformVec4(const char* name, const math::Vec4& value) override {
         const UniEntry* e = FindUniformCached(name);
         if (!e || e->kind != UniKind::Vec4) return;
-        std::memcpy(uniforms_ + e->offset, &value, 16);
-        uniformsDirty_ = true;
+        WriteUniformBytes(e->offset, &value, 16);
     }
 
     void SetUniformVec3(const char* name, const math::Vec3& value) override {
@@ -1612,26 +1649,20 @@ public:
         // A vec3 write into a vec4 slot is allowed (the composite sets the
         // colour-grade tint while the lit path uses the same slot as a vec4).
         if (!e || (e->kind != UniKind::Vec3 && e->kind != UniKind::Vec4)) return;
-        float* dst = reinterpret_cast<float*>(uniforms_ + ElementOffset(e, name));
-        dst[0] = value.x;
-        dst[1] = value.y;
-        dst[2] = value.z;
-        uniformsDirty_ = true;
+        const float v[3] = {value.x, value.y, value.z};
+        WriteUniformBytes(ElementOffset(e, name), v, sizeof(v));
     }
 
     void SetUniformVec2(const char* name, const math::Vec2& value) override {
         const UniEntry* e = FindUniformCached(name);
         if (!e || e->kind != UniKind::Vec2) return;
-        std::memcpy(uniforms_ + e->offset, &value, 8);
-        uniformsDirty_ = true;
+        WriteUniformBytes(e->offset, &value, 8);
     }
 
     void SetUniformFloat(const char* name, float value) override {
         const UniEntry* e = FindUniformCached(name);
         if (!e || (e->kind != UniKind::Float && e->kind != UniKind::Num)) return;
-        float v = value;
-        std::memcpy(uniforms_ + ElementOffset(e, name), &v, 4);
-        uniformsDirty_ = true;
+        WriteUniformBytes(ElementOffset(e, name), &value, 4);
     }
 
     void SetUniformInt(const char* name, int value) override {
@@ -1639,13 +1670,11 @@ public:
         if (!e) return;
         if (e->kind == UniKind::Num) {
             const float v = static_cast<float>(value);
-            std::memcpy(uniforms_ + e->offset, &v, 4);
-            uniformsDirty_ = true;
+            WriteUniformBytes(e->offset, &v, 4);
             return;
         }
         if (e->kind != UniKind::Int) return;
-        std::memcpy(uniforms_ + e->offset, &value, 4);
-        uniformsDirty_ = true;
+        WriteUniformBytes(e->offset, &value, 4);
     }
 
     void BindTexture(int slot, TextureHandle texture) override {
@@ -2125,14 +2154,20 @@ private:
         features.fillModeNonSolid = VK_TRUE;
         features.imageCubeArray = VK_TRUE;
 
-        const char* deviceExts[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+        std::vector<const char*> deviceExts = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+        // G6-1 parity: VK_EXT_memory_budget gives per-heap budget/usage for the
+        // editor's GPU memory panel (falls back to heap sizes without it).
+        memoryBudgetSupported_ =
+            DeviceHasExtension(physicalDevice_, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+        if (memoryBudgetSupported_)
+            deviceExts.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
         VkDeviceCreateInfo dci{};
         dci.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
         dci.queueCreateInfoCount = 1;
         dci.pQueueCreateInfos = &qci;
         dci.pEnabledFeatures = &features;
-        dci.enabledExtensionCount = 1;
-        dci.ppEnabledExtensionNames = deviceExts;
+        dci.enabledExtensionCount = static_cast<uint32_t>(deviceExts.size());
+        dci.ppEnabledExtensionNames = deviceExts.data();
 
         const VkResult devRes = vkCreateDevice(physicalDevice_, &dci, nullptr, &device_);
         if (devRes != VK_SUCCESS) {
@@ -3142,6 +3177,7 @@ private:
         for (auto& entry : renderTargets_) entry.second.clearPending = false;
         if (swapTarget_) swapTarget_->clearPending = false;
         uniformsDirty_ = true;
+        lastUniformSnapshotValid_ = false;
         OpenCmd(f);
         if (f.timerPool)
             vkCmdResetQueryPool(f.cmd, f.timerPool, 0, kMaxTimerQueries);
@@ -3488,9 +3524,15 @@ private:
 
     bool PrepareDraw(Frame& f) {
         NEON_VK_TRACE("vt: PrepareDraw enter\n");
-        const uint64_t uboOffset = SnapshotUniforms(f);
-        NEON_VK_TRACE("vt: SnapshotUniforms -> %llu\n", (unsigned long long)uboOffset);
-        if (uboOffset == UINT64_MAX) return false;
+        uint64_t uboOffset = lastUniformSnapshotOffset_;
+        if (uniformsDirty_ || !lastUniformSnapshotValid_) {
+            uboOffset = SnapshotUniforms(f);
+            NEON_VK_TRACE("vt: SnapshotUniforms -> %llu\n", (unsigned long long)uboOffset);
+            if (uboOffset == UINT64_MAX) return false;
+            lastUniformSnapshotOffset_ = uboOffset;
+            lastUniformSnapshotValid_ = true;
+            uniformsDirty_ = false;
+        }
         if (!f.uboSet) AllocUboSet(f);
         lastUboOffset_ = uboOffset;
         NEON_VK_TRACE("vt: EnsureTextureSet start tex0=%u\n", boundTextures_[0]);
@@ -3939,6 +3981,7 @@ private:
     VkSampleCountFlags maxSampleCounts_ = VK_SAMPLE_COUNT_1_BIT;
     uint32_t timestampValidBits_ = 0;
     float timestampPeriod_ = 0.0f;
+    bool memoryBudgetSupported_ = false;
     std::unordered_map<std::string, float> gpuTimerMs_;
     uint32_t imageIndex_ = 0;
     uint32_t frameIndex_ = 0;
@@ -4004,6 +4047,8 @@ private:
     uint32_t boundTextures_[kMaxSamplerSlots] = {};
     bool texSetsDirty_ = false;
     uint64_t lastUboOffset_ = 0;
+    uint64_t lastUniformSnapshotOffset_ = 0;
+    bool lastUniformSnapshotValid_ = false;
     VkDescriptorSet lastTexSet_ = VK_NULL_HANDLE;
     Target* target_ = nullptr;
     bool rpActive_ = false;

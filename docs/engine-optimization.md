@@ -125,6 +125,17 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.2y 本轮新增：Vulkan GPU 显存查询 + uniform 脏值/快照缓存（对等 GL）
+
+- `VkBackend::GpuMemory()`：启用 `VK_EXT_memory_budget`（设备支持时）并汇总
+  device-local heap 的 budget/usage，编辑器 GPU 显存面板在 Vulkan 后端有真实数据；
+  不支持时回退为 device-local heap 总容量。
+- Vulkan uniform setter 先比较旧值再写入（矩阵转置到栈临时缓冲比较），未变化不置脏；
+  `PrepareDraw` 在 uniform 块未变化时复用上一份 UBO snapshot offset，跳过 7.9KB
+  UBO memcpy；帧起始失效缓存。
+- Vulkan 配置编译通过；`--backend vulkan --smoke-test 120` 0 失败；RV bench
+  `BENCH-GPU scene=42.83ms post=2.45ms`。
+
 ### 2.2x 本轮新增：主场景 RT 生命周期全面纳入 RenderTargetCache（C4 续）
 
 - HDR 颜色、MSAA、resolved depth、velocity 四个主场景 RT 也迁移到

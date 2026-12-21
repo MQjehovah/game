@@ -198,6 +198,8 @@
   单测 878/878、smoke 0 失败。
 - **2026-12-21 主场景 RT 生命周期（C4 续）**：HDR/MSAA/Depth/Velocity 四个主 RT 迁移
   `RenderTargetCache`，删除手写字段与释放逻辑；smoke 0 失败。
+- **2026-12-21 Vulkan 显存/uniform 缓存**：`GpuMemory()` 通过 `VK_EXT_memory_budget`
+  汇报显存预算/用量；uniform setter 值比较 + 未变状态复用 UBO snapshot；Vulkan smoke 0 失败。
 
 ---
 
