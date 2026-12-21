@@ -125,6 +125,15 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.2p 本轮新增：CMake 模块化拆分
+
+- `CMakeLists.txt` 从 900+ 行收敛为 66 行的入口：顶层选项 + 按依赖顺序 `include`
+  5 个模块 + MinGW runtime DLL 复制。
+- 新增 `cmake/Engine.cmake`（三层引擎目标）、`cmake/Shaders.cmake`（Vulkan/GL shader 生成）、
+  `cmake/RuntimeModules.cmake`（平台/音频/Jolt/game/ImGui/Lua/QuickJS）、
+  `cmake/ServerEditor.cmake`（服务端/编辑器）、`cmake/Tests.cmake`（测试目标）。
+- 所有 target 名称、选项与链接关系保持不变；CMake 重新 configure 与构建通过。
+
 ### 2.2o 本轮新增：Lua 参数推送快路径 + 相机编辑撤销
 
 - `LuaHost::PushValue` 增加标量快路径（Nil/Number/Bool/String）与扁平表快路径
