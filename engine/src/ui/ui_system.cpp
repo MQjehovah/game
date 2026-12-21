@@ -30,30 +30,43 @@ public:
         }
         doc_ = std::move(doc);
         clicked_.clear();
+        hovered_.clear();
+        doc_->SetHovered(hovered_);
         return true;
     }
 
     void Hide() override {
         doc_.reset();
         clicked_.clear();
+        hovered_.clear();
     }
 
     bool Active() const override { return doc_ != nullptr; }
 
     void Update(const math::Vec2& pointer, bool clickEdge) override {
+        if (!doc_) return;
+        UiNode* hit = doc_->HitTest(pointer, lastViewport_);
+        // Hover tracking runs every tick (not only on clicks), bubbling to the
+        // clickable Button ancestor just like click resolution below.
+        std::string hoverName;
+        for (UiNode* n = hit; n; n = n->parent) {
+            if (n->type == UiNodeType::Button) {
+                hoverName = n->name;
+                break;
+            }
+        }
+        if (hoverName != hovered_) {
+            hovered_ = hoverName;
+            doc_->SetHovered(hovered_);
+        }
         // LATCH, don't clear: a click recorded by this render frame must
         // survive until the simulation tick that reads Clicked() (0-tick
         // rendered frames must not swallow it). ConsumeClicks() clears.
-        if (!doc_ || !clickEdge) return;
-        if (UiNode* hit = doc_->HitTest(pointer, lastViewport_)) {
-            // Bubble up to the clickable ancestor: clicking a card's icon or
-            // label hits THAT node, not the button - the whole subtree of a
-            // button is its click target.
-            for (UiNode* n = hit; n; n = n->parent) {
-                if (n->type == UiNodeType::Button) {
-                    clicked_.insert(n->name);
-                    break;
-                }
+        if (!clickEdge || !hit) return;
+        for (UiNode* n = hit; n; n = n->parent) {
+            if (n->type == UiNodeType::Button) {
+                clicked_.insert(n->name);
+                break;
             }
         }
     }
@@ -115,6 +128,7 @@ private:
     DocumentUiConfig cfg_;
     std::unique_ptr<UiDocument> doc_;
     std::set<std::string> clicked_;
+    std::string hovered_;
     math::Vec2 lastViewport_{1280.0f, 720.0f};
 };
 

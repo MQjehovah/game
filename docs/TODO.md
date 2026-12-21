@@ -180,6 +180,9 @@
   inspector 相机正交尺寸/画面比例接入撤销栈；单测 869/869。
 - **2026-12-21 CMake 模块化（C12）**：`CMakeLists.txt` 拆为 `cmake/Engine|Shaders|
   RuntimeModules|ServerEditor|Tests.cmake`，根文件仅保留入口与 MinGW 收尾；configure/build 通过。
+- **2026-12-21 Vulkan/UI 批**：Vulkan `FindUniformCached` 直映区 uniform 名称缓存；
+  `UiDocument` 按钮悬停态（每 tick hover 命中 + 提亮填充/描边）；单测 869/869、
+  编辑器 smoke 0 失败。
 
 ---
 

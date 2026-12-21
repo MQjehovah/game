@@ -372,7 +372,9 @@ void UiDocument::Draw(gfx::Renderer& renderer, const gfx::Font& font,
     // G3-5: draws a node's background/image. When `sprite` + `loadTexture` are
     // available it becomes a textured quad; with a `slice` > 0 the texture is
     // split into 9 quads so corners keep their size and edges stretch.
-    auto drawBackground = [&](const UiNode& n, const math::Rect2& clip) {
+    auto drawBackground = [&](const UiNode& n, const math::Rect2& clip,
+                              const gfx::Color* colorOverride = nullptr) {
+        const gfx::Color color = colorOverride ? *colorOverride : n.color;
         if (loadTexture && !n.sprite.empty()) {
             gfx::Texture tex = loadTexture(n.sprite);
             if (!tex.Valid()) {
@@ -397,18 +399,18 @@ void UiDocument::Draw(gfx::Renderer& renderer, const gfx::Font& font,
                                          static_cast<float>(tex.Height()), quads)) {
                         for (const NineSliceQuad& q : quads)
                             renderer.DrawQuad({q.dest.x, q.dest.y}, {q.dest.w, q.dest.h},
-                                              n.color, tex.Handle(),
+                                              color, tex.Handle(),
                                               {q.uv0.x, 1.0f - q.uv1.y},
                                               {q.uv1.x, 1.0f - q.uv0.y});
                         return;
                     }
                 }
-                renderer.DrawQuad({clip.x, clip.y}, {clip.w, clip.h}, n.color, tex.Handle(),
+                renderer.DrawQuad({clip.x, clip.y}, {clip.w, clip.h}, color, tex.Handle(),
                                   {0.0f, 0.0f}, {1.0f, 1.0f});
                 return;
             }
         }
-        renderer.DrawRect({clip.x, clip.y}, {clip.w, clip.h}, n.color);
+        renderer.DrawRect({clip.x, clip.y}, {clip.w, clip.h}, color);
     };
 
     std::vector<Frame> stack;
@@ -452,8 +454,21 @@ void UiDocument::Draw(gfx::Renderer& renderer, const gfx::Font& font,
                 break;
             }
             case UiNodeType::Button: {
-                drawBackground(n, clip);
-                renderer.DrawRectOutline(clip, 2.0f, n.borderColor);
+                const bool hovered = !hoveredName_.empty() && n.name == hoveredName_;
+                gfx::Color hoverFill{};
+                gfx::Color hoverBorder{};
+                if (hovered) {
+                    // Subtle brighten: preserves the author's hue while making
+                    // the click target obvious on dark tactical panels.
+                    hoverFill = {std::min(1.0f, n.color.r * 1.35f + 0.02f),
+                                 std::min(1.0f, n.color.g * 1.35f + 0.02f),
+                                 std::min(1.0f, n.color.b * 1.35f + 0.02f), n.color.a};
+                    hoverBorder = {std::min(1.0f, n.borderColor.r + 0.18f),
+                                   std::min(1.0f, n.borderColor.g + 0.18f),
+                                   std::min(1.0f, n.borderColor.b + 0.18f), n.borderColor.a};
+                }
+                drawBackground(n, clip, hovered ? &hoverFill : nullptr);
+                renderer.DrawRectOutline(clip, 2.0f, hovered ? hoverBorder : n.borderColor);
                 const float scale = n.fontSize / static_cast<float>(font.BakedSize());
                 const float baseline =
                     clip.y + clip.h * 0.5f + (font.Ascent() + font.Descent()) * 0.5f * scale;

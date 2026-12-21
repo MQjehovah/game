@@ -125,6 +125,15 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.2q 本轮新增：Vulkan uniform 查找缓存 + UI 悬停反馈
+
+- Vulkan 后端 `FindUniformCached`：64 槽 thread-local 直映缓存（FNV-1a 哈希 +
+  名称副本），`SetUniform*` 与 texture-set 检查不再逐次对 `kUniformOffsets`
+  做线性 `strcmp`；临时数组元素名同样安全。
+- `UiDocument` 支持悬停态：`DocumentUiSystem::Update` 每 tick 解析指针命中的 Button
+  祖先并调用 `SetHovered`；`UiDocument::Draw` 对悬停按钮做轻微提亮填充 + 描边。
+- 单测 869/869、编辑器 smoke 0 失败。
+
 ### 2.2p 本轮新增：CMake 模块化拆分
 
 - `CMakeLists.txt` 从 900+ 行收敛为 66 行的入口：顶层选项 + 按依赖顺序 `include`

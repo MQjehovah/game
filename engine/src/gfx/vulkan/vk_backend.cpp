@@ -337,6 +337,31 @@ const UniEntry* FindUniform(const char* name) {
     return nullptr;
 }
 
+// Direct-mapped thread-local cache over FindUniform. The Vulkan path sets
+// ~30 named uniforms per draw; the uncached lookup is a linear strcmp over
+// kUniformOffsets. Slots store a string copy so temporary names (array
+// elements built with string concatenation) are cache-safe.
+const UniEntry* FindUniformCached(const char* name) {
+    struct Slot {
+        uint32_t hash = 0;
+        std::string name;
+        const UniEntry* entry = nullptr;
+    };
+    static thread_local Slot cache[64];
+    uint32_t h = 2166136261u;
+    for (const unsigned char* p = reinterpret_cast<const unsigned char*>(name); *p; ++p) {
+        h ^= *p;
+        h *= 16777619u;
+    }
+    Slot& slot = cache[h & 63u];
+    if (slot.hash == h && slot.name == name) return slot.entry;
+    const UniEntry* entry = FindUniform(name);
+    slot.hash = h;
+    slot.name.assign(name);
+    slot.entry = entry;
+    return entry;
+}
+
 uint32_t ElementOffset(const UniEntry* e, const char* name) {
     if (e->count <= 1) return e->offset;
     const char* bracket = std::strchr(name, '[');
@@ -1547,14 +1572,14 @@ public:
     }
 
     void SetUniformMat4(const char* name, const math::Mat4& value) override {
-        const UniEntry* e = FindUniform(name);
+        const UniEntry* e = FindUniformCached(name);
         if (!e || e->kind != UniKind::Mat4) return;
         TransposeMat4(reinterpret_cast<float*>(uniforms_ + e->offset), value.Data());
         uniformsDirty_ = true;
     }
 
     void SetUniformMat4Array(const char* name, const float* values, int count) override {
-        const UniEntry* e = FindUniform(name);
+        const UniEntry* e = FindUniformCached(name);
         if (!e || e->kind != UniKind::Mat4Arr || !values || count <= 0) return;
         const int n = std::min(count, e->count);
         float* dst = reinterpret_cast<float*>(uniforms_ + e->offset);
@@ -1563,14 +1588,14 @@ public:
     }
 
     void SetUniformVec4(const char* name, const math::Vec4& value) override {
-        const UniEntry* e = FindUniform(name);
+        const UniEntry* e = FindUniformCached(name);
         if (!e || e->kind != UniKind::Vec4) return;
         std::memcpy(uniforms_ + e->offset, &value, 16);
         uniformsDirty_ = true;
     }
 
     void SetUniformVec3(const char* name, const math::Vec3& value) override {
-        const UniEntry* e = FindUniform(name);
+        const UniEntry* e = FindUniformCached(name);
         // A vec3 write into a vec4 slot is allowed (the composite sets the
         // colour-grade tint while the lit path uses the same slot as a vec4).
         if (!e || (e->kind != UniKind::Vec3 && e->kind != UniKind::Vec4)) return;
@@ -1582,14 +1607,14 @@ public:
     }
 
     void SetUniformVec2(const char* name, const math::Vec2& value) override {
-        const UniEntry* e = FindUniform(name);
+        const UniEntry* e = FindUniformCached(name);
         if (!e || e->kind != UniKind::Vec2) return;
         std::memcpy(uniforms_ + e->offset, &value, 8);
         uniformsDirty_ = true;
     }
 
     void SetUniformFloat(const char* name, float value) override {
-        const UniEntry* e = FindUniform(name);
+        const UniEntry* e = FindUniformCached(name);
         if (!e || (e->kind != UniKind::Float && e->kind != UniKind::Num)) return;
         float v = value;
         std::memcpy(uniforms_ + ElementOffset(e, name), &v, 4);
@@ -1597,7 +1622,7 @@ public:
     }
 
     void SetUniformInt(const char* name, int value) override {
-        const UniEntry* e = FindUniform(name);
+        const UniEntry* e = FindUniformCached(name);
         if (!e) return;
         if (e->kind == UniKind::Num) {
             const float v = static_cast<float>(value);
@@ -3423,9 +3448,9 @@ private:
                                 mesh.indexType ? VK_INDEX_TYPE_UINT32
                                                 : VK_INDEX_TYPE_UINT16);
         if (VkTraceEnabled()) {
-            const UniEntry* at = FindUniform("uAlphaTest");
+            const UniEntry* at = FindUniformCached("uAlphaTest");
             const float atv = at ? *reinterpret_cast<const float*>(uniforms_ + at->offset) : -1.0f;
-            const UniEntry* ht = FindUniform("uHasTexture");
+            const UniEntry* ht = FindUniformCached("uHasTexture");
             const int htv = ht ? *reinterpret_cast<const int*>(uniforms_ + ht->offset) : -1;
             NEON_VK_TRACE("vt: draw prog=%s idx=%u inst=%u alphaTest=%.3f hasTex=%d tex0=%u\n",
                           prog->name.c_str(), mesh.indexCount, instanceCount, atv, htv,
