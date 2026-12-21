@@ -125,6 +125,12 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.2s 本轮新增：性能面板阶段时间线
+
+- 编辑器性能面板在阶段耗时表下方新增 scope 选择器 + 时间线曲线（最近 120 帧），
+  与“复制报告 / 重置采样”共同构成 profiler 时间线雏形。
+- 单测 869/869、编辑器 smoke 0 失败。
+
 ### 2.2r 本轮新增：网络每帧收包上限（D3 部分）
 
 - `GameServer::PumpNetwork` 与 `PlayerApp::PumpNetwork` 每帧最多处理 512 个 UDP 数据报，

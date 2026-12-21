@@ -145,6 +145,38 @@ void ProfilerPanel::Draw(EditorContext& ctx) {
         ImGui::SameLine();
         if (ImGui::SmallButton("重置采样")) core::Profiler::Get().Reset();
 
+        // Per-scope timeline over the same 120-frame window: pick a stage from
+        // the breakdown table and see its frame-by-frame curve.
+        if (!rows.empty() && window > 0) {
+            static int timelineScope = 0;
+            if (timelineScope >= static_cast<int>(rows.size())) timelineScope = 0;
+            ImGui::SetNextItemWidth(220.0f);
+            if (ImGui::BeginCombo("##scope_timeline", rows[static_cast<size_t>(timelineScope)].name)) {
+                for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
+                    const bool selected = i == timelineScope;
+                    if (ImGui::Selectable(rows[static_cast<size_t>(i)].name, selected))
+                        timelineScope = i;
+                }
+                ImGui::EndCombo();
+            }
+            const char* wanted = rows[static_cast<size_t>(timelineScope)].name;
+            std::vector<float> values(window, 0.0f);
+            float peak = 0.0f;
+            for (size_t fi = 0; fi < window; ++fi) {
+                const core::Profiler::Sample& sample = ring[fi];
+                for (int k = 0; k < sample.slotCount; ++k) {
+                    if (sample.slots[k].name == wanted) {
+                        values[fi] = static_cast<float>(sample.slots[k].ms);
+                        if (values[fi] > peak) peak = values[fi];
+                        break;
+                    }
+                }
+            }
+            ImGui::PlotLines("##scope_ms", values.data(), static_cast<int>(values.size()), 0,
+                             wanted, 0.0f, peak > 0.0f ? peak * 1.1f : 1.0f,
+                             ImVec2(-1.0f, 72.0f));
+        }
+
         // Per-script update timing (EMA, aggregated by script path) so a slow
         // Lua gameplay script is immediately distinguishable from engine cost.
         if (ctx.playScriptTimings) {
