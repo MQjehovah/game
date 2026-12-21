@@ -4,9 +4,35 @@
 #include <string>
 #include <vector>
 #include "neon/audio/mixer.hpp"
+#include "neon/math/math.hpp"
 #include "neon/math/vec3.hpp"
 
 namespace neon::audio {
+
+// P2-2 spatial audio math shared by backends and tests: distance attenuation
+// 1/(1+d^2) plus horizontal pan against the listener's right axis.
+struct SpatialMix {
+    float gain = 1.0f;
+    float pan = 0.0f;
+};
+
+inline SpatialMix ComputeSpatialMix(const math::Vec3& pos, const math::Vec3& listenerPos,
+                                    const math::Vec3& listenerForward) {
+    SpatialMix out;
+    const math::Vec3 delta = pos - listenerPos;
+    const float dist = delta.Length();
+    out.gain = 1.0f / (1.0f + dist * dist);
+    if (dist > 1e-4f) {
+        const math::Vec3 dir = delta / dist;
+        const math::Vec3 rawRight = math::Cross(listenerForward, {0.0f, 1.0f, 0.0f});
+        const float rightLen = rawRight.Length();
+        if (rightLen > 1e-5f) {
+            const math::Vec3 right = rawRight / rightLen;
+            out.pan = math::Clamp(math::Dot(dir, right), -1.0f, 1.0f);
+        }
+    }
+    return out;
+}
 
 struct SoundFx {
     std::string name;
@@ -35,6 +61,13 @@ public:
     virtual void Play3D(const SoundFx& sound, const math::Vec3& pos,
                         const math::Vec3& listenerPos, const math::Vec3& listenerForward,
                         float volume = 1.0f) = 0;
+    // 3D listener tracking: active Play3D voices recompute distance gain/pan
+    // against this listener every mix callback (camera moves chase the sound).
+    virtual void UpdateListener(const math::Vec3& listenerPos,
+                                const math::Vec3& listenerForward) {
+        (void)listenerPos;
+        (void)listenerForward;
+    }
     // 2D positional audio: fixed pan in [-1,1] (-1 left .. +1 right).
     // Backends without stereo mixing fall back to a centred Play.
     virtual void Play2D(const SoundFx& sound, float pan, float volume = 1.0f) {

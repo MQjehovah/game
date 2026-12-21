@@ -86,7 +86,19 @@ public:
     void Play3D(const SoundFx& sound, const math::Vec3& pos,
                 const math::Vec3& listenerPos, const math::Vec3& listenerForward,
                 float volume) override {
+        ma_spinlock_lock(&lock_);
+        listenerPos_ = listenerPos;
+        listenerForward_ = listenerForward;
+        ma_spinlock_unlock(&lock_);
         PlayImpl(sound, volume, AudioBus::Sfx, true, pos, listenerPos, listenerForward);
+    }
+
+    void UpdateListener(const math::Vec3& listenerPos,
+                        const math::Vec3& listenerForward) override {
+        ma_spinlock_lock(&lock_);
+        listenerPos_ = listenerPos;
+        listenerForward_ = listenerForward;
+        ma_spinlock_unlock(&lock_);
     }
 
     void SetBusVolume(AudioBus bus, float gain) override {
@@ -149,14 +161,9 @@ private:
         float gain = volume * sound.volume;
         float pan = 0.0f;
         if (spatial) {
-            const math::Vec3 delta = pos - listenerPos;
-            const float dist = delta.Length();
-            gain *= 1.0f / (1.0f + dist * dist);
-            if (dist > 1e-4f) {
-                const math::Vec3 dir = delta / dist;
-                const math::Vec3 right = math::Cross(listenerForward, {0, 1, 0}).Normalized();
-                pan = math::Clamp(math::Dot(dir, right), -1.0f, 1.0f);
-            }
+            const audio::SpatialMix mix = ComputeSpatialMix(pos, listenerPos, listenerForward);
+            gain *= mix.gain;
+            pan = mix.pan;
         } else if (useFixedPan) {
             pan = math::Clamp(fixedPan, -1.0f, 1.0f);
         }
@@ -170,11 +177,17 @@ private:
         voice.owned = sound.samples;
         voice.samples = voice.owned.data();
         voice.sampleCount = voice.owned.size();
-        voice.volume = gain * busGains_[static_cast<size_t>(bus)] *
-                       busGains_[static_cast<size_t>(AudioBus::Master)];
+        const float busMaster = busGains_[static_cast<size_t>(bus)] *
+                                busGains_[static_cast<size_t>(AudioBus::Master)];
+        voice.volume = gain * busMaster;
+        voice.baseVolume = volume * sound.volume * busMaster;
         voice.loop = sound.loop;
         voice.pan = pan;
         voice.music = bus == AudioBus::Music;
+        voice.spatial = spatial;
+        voice.spatialX = pos.x;
+        voice.spatialY = pos.y;
+        voice.spatialZ = pos.z;
         if (voice.music) {
             for (auto it = voices_.begin(); it != voices_.end();) {
                 if (it->music) it = voices_.erase(it);
@@ -202,8 +215,20 @@ private:
             static_cast<int16_t*>(output), frameCount);
     }
 
+    void UpdateSpatialVoicesLocked() {
+        for (MixVoice& voice : voices_) {
+            if (!voice.spatial) continue;
+            const audio::SpatialMix mix =
+                ComputeSpatialMix({voice.spatialX, voice.spatialY, voice.spatialZ},
+                                  listenerPos_, listenerForward_);
+            voice.volume = voice.baseVolume * mix.gain;
+            voice.pan = mix.pan;
+        }
+    }
+
     void Mix(int16_t* out, ma_uint32 frameCount) {
         ma_spinlock_lock(&lock_);
+        UpdateSpatialVoicesLocked();
         MixVoicesStereo(voices_.data(), voices_.size(), out, frameCount);
         if (streamActive_) MixStreamLocked(out, frameCount);
         masterEffectProcessor_.Process(out, frameCount, masterEffect_);
@@ -270,6 +295,8 @@ private:
     bool streamActive_ = false;
     bool streamLoop_ = true;
     float streamVolume_ = 1.0f;
+    math::Vec3 listenerPos_{0.0f, 0.0f, 0.0f};
+    math::Vec3 listenerForward_{0.0f, 0.0f, -1.0f};
     std::atomic<bool> available_{false};
     bool deviceInitialized_ = false;
 };

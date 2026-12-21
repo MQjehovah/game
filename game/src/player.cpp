@@ -429,6 +429,9 @@ assetMgr_.SetTextureBakeDir(".neon/imported");
                 (camera_.target - camera_.position).Normalized();
             audio_->Play3D(fx, pos, camera_.position, fwd, 0.7f);
         };
+        rcfg.setAudioListener = [this](const math::Vec3& pos, const math::Vec3& fwd) {
+            if (audio_) audio_->UpdateListener(pos, fwd);
+        };
         rcfg.setBusVolume = [this](int bus, float gain) {
             if (audio_ && bus >= 0 && bus <= 2)
                 audio_->SetBusVolume(static_cast<neon::audio::AudioBus>(bus), gain);
@@ -556,6 +559,10 @@ void PlayerApp::OnUpdate(float dt) {
     assetMgr_.PumpAsync();
     if (!started_) return;
     UpdateCamera(dt);
+    if (audio_) {
+        const math::Vec3 fwd = (camera_.target - camera_.position).Normalized();
+        audio_->UpdateListener(camera_.position, fwd);
+    }
     if (networked_) {
         // T6.4 networked frame: ingest snapshots, send this frame's input,
         // step LOCAL prediction with the same input, then reconcile the

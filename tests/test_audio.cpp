@@ -251,6 +251,32 @@ TEST(AudioMixerMasterReverb) {
     CHECK(echo2 < echo1);
 }
 
+// P2-2 spatial math: distance attenuation 1/(1+d^2) and pan relative to the
+// listener's right axis (source on the right -> +1, left -> -1, ahead -> 0).
+TEST(AudioSpatialMixTracking) {
+    const math::Vec3 forward{0.0f, 0.0f, -1.0f};
+    const audio::SpatialMix ahead =
+        audio::ComputeSpatialMix({0.0f, 0.0f, -10.0f}, {0.0f, 0.0f, 0.0f}, forward);
+    CHECK_NEAR(ahead.gain, 1.0f / 101.0f, 1e-5f);
+    CHECK_NEAR(ahead.pan, 0.0f, 1e-4f);
+
+    const audio::SpatialMix right =
+        audio::ComputeSpatialMix({4.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, forward);
+    CHECK_NEAR(right.gain, 1.0f / 17.0f, 1e-5f);
+    CHECK_NEAR(right.pan, 1.0f, 1e-4f);
+
+    const audio::SpatialMix left =
+        audio::ComputeSpatialMix({-4.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, forward);
+    CHECK_NEAR(left.pan, -1.0f, 1e-4f);
+
+    // Moving the listener changes the mix for the same fixed source: this is
+    // what UpdateListener recomputes per audio callback for tracked voices.
+    const audio::SpatialMix moved =
+        audio::ComputeSpatialMix({4.0f, 0.0f, 0.0f}, {4.0f, 0.0f, -2.0f}, forward);
+    CHECK_NEAR(moved.gain, 1.0f / 5.0f, 1e-5f);
+    CHECK_NEAR(moved.pan, 0.0f, 1e-4f);
+}
+
 // P2-2: WAV loader parses 16-bit PCM mono and down-mixes stereo.
 TEST(AudioWavLoader) {
     const char* path = "smoke_tone.wav";

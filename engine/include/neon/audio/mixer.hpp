@@ -26,6 +26,11 @@ struct MixVoice {
     // already folded into `volume` by the caller; kept here for stereo mixing.
     float pan = 0.0f;
     bool music = false;  // P2-2: music-bus voice (PlayMusic replaces these)
+    // Optional 3D tracking state (used by backends that update the listener):
+    // baseVolume is the pre-distance gain including bus and master volumes.
+    bool spatial = false;
+    float baseVolume = 1.0f;
+    float spatialX = 0.0f, spatialY = 0.0f, spatialZ = 0.0f;
 };
 
 // Pure software mixer shared by the miniaudio backend (and unit-tested

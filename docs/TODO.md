@@ -204,6 +204,8 @@
   Player 优先流式音乐并回退预解码；修复 `test_profiler` 悬空指针 flake；单测 878/878。
 - **2026-12-22 快照量化压缩（B13）**：协议 v7 实体 id 增量 varint + 位置/yaw 定点
   zigzag varint；服务端碎片估算更新；单测 879/879、smoke 0 失败。
+- **2026-12-22 3D 音频追踪**：`ComputeSpatialMix` + `UpdateListener`，miniaudio 每回调
+  重算 3D voice 衰减/声像，Player 用相机每帧更新监听者；单测 880/880。
 
 ---
 

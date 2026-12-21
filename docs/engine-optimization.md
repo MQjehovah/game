@@ -125,6 +125,15 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.3b 本轮新增：3D 音频监听者追踪
+
+- `audio.hpp` 抽出 `ComputeSpatialMix(pos, listenerPos, listenerForward)` 共享空间混音
+  数学（1/(1+d²) 衰减 + 监听者右轴声像），`IAudioBackend::UpdateListener` 默认 no-op。
+- `MixVoice` 增加空间追踪字段（源位置、基础音量）；`MiniAudioBackend` 在每个混音回调
+  按当前监听者重算所有 3D voice 的音量与声像，`Play3D` 同时记录初始监听者状态。
+- `PlayerApp` 接入 `setAudioListener` 回调并在 `OnUpdate` 每帧用相机位置/朝向更新监听者。
+- 新增 `AudioSpatialMixTracking` 单测：单测 880/880；编辑器 smoke 0 失败。
+
 ### 2.3a 本轮新增：快照实体量化 + 变长编码（B13 带宽）
 
 - 协议 v7：`MsgSnapshot` 实体不再固定 8B id + 4×f32（24B）：id 相对上一实体做
