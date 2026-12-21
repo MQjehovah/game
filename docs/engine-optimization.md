@@ -125,6 +125,16 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.2u 本轮新增：Vulkan 异步 GPU 计时（与 GL 对等）
+
+- `VkBackend` 实现 `SupportsGpuTiming / GpuTimerBegin / GpuTimerEnd / GpuTimerLastMs`：
+  每个 in-flight Frame 持有 `VkQueryPool`（64 个 timestamp query），Begin/End 用
+  `TOP_OF_PIPE` / `BOTTOM_OF_PIPE` 写入时间戳，帧起始 fence 等待后异步 harvest 上一帧结果
+  并按物理设备 `timestampPeriod` 换算 ms，不引入额外 GPU stall。
+- 设备创建时检查所选队列族 `timestampValidBits`（不支持时自动禁用，返回 -1）。
+- 新增独立 Vulkan 配置（`build-msvc-vk`，`NEON_ENABLE_VULKAN=ON`）编译通过；
+  `neon_editor --backend vulkan` smoke 0 失败；RV bench 输出 `BENCH-GPU scene=41.77ms post=1.64ms`。
+
 ### 2.2t 本轮新增：RenderTargetCache + FrameGraph 执行计划缓存（C4 部分）
 
 - 新增 `RenderTargetCache`（`neon/gfx/render_target_cache.hpp/.cpp`）：以稳定整数 key

@@ -189,6 +189,8 @@
 - **2026-12-21 RT 生命周期/图计划（C4 部分）**：新增 `RenderTargetCache` 自动创建/
   重建/回收辅助 RT，Renderer 的水体反射与场景颜色 grab 迁移；`FrameGraph` 缓存
   拓扑计划仅在 pass/开关变化时重算；单测 872/872、smoke 0 失败。
+- **2026-12-21 Vulkan GPU 计时**：`VkBackend` 时间戳查询池 + 帧级异步 harvest，
+  `BENCH-GPU` 在 Vulkan 后端输出 scene/post ms；Vulkan 配置编译与 smoke/bench 验证通过。
 
 ---
 

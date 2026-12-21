@@ -93,6 +93,8 @@ constexpr VkFormat kSwapchainFormats[] = {VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8
 constexpr uint32_t kMaxSamplerSlots = 25;  // renderer texture units 0..24
 constexpr size_t kUniformBlockSize = 7904; // EngineUBO std140 size (spot-light + post params)
 constexpr uint32_t kFramesInFlight = 2;
+// GPU timer timestamp queries per frame (2 timestamps per named range).
+constexpr uint32_t kMaxTimerQueries = 64;
 constexpr uint64_t kScratchBytes = 16ull * 1024 * 1024;
 constexpr uint64_t kUboBytes = 16ull * 1024 * 1024;
 
@@ -660,6 +662,17 @@ struct Frame {
     VkFence fence = VK_NULL_HANDLE;
     VkFence readFence = VK_NULL_HANDLE;
     bool acquiredWaited = false;
+    // GPU timestamp queries recorded into this frame's command buffers; results
+    // are harvested after the frame fence is waited at the next frame start.
+    VkQueryPool timerPool = VK_NULL_HANDLE;
+    struct ActiveTimer {
+        std::string name;
+        uint32_t beginQuery = 0;
+        uint32_t endQuery = 0;
+        bool ended = false;
+    };
+    std::vector<ActiveTimer> activeTimers;
+    uint32_t timerCursor = 0;
     struct TexKey {
         uint32_t ids[kMaxSamplerSlots];
         bool operator==(const TexKey& o) const {
@@ -1882,6 +1895,47 @@ public:
         }
     }
 
+    bool SupportsGpuTiming() const override {
+        return timestampPeriod_ > 0.0f && !frames_.empty() && frames_[0].timerPool != VK_NULL_HANDLE;
+    }
+
+    void GpuTimerBegin(const char* name) override {
+        if (!name || !SupportsGpuTiming()) return;
+        EnsureFrameStarted();
+        Frame& f = CurrentFrame();
+        if (!f.cmdOpen) OpenCmd(f);
+        if (f.timerCursor + 2 > kMaxTimerQueries) return;
+        // Ignore a nested begin with the same name (the scope is not re-entrant).
+        for (const Frame::ActiveTimer& t : f.activeTimers)
+            if (!t.ended && t.name == name) return;
+        Frame::ActiveTimer timer;
+        timer.name = name;
+        timer.beginQuery = f.timerCursor++;
+        timer.endQuery = f.timerCursor++;
+        vkCmdWriteTimestamp(f.cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, f.timerPool,
+                            timer.beginQuery);
+        f.activeTimers.push_back(std::move(timer));
+    }
+
+    void GpuTimerEnd(const char* name) override {
+        if (!name || !SupportsGpuTiming()) return;
+        Frame& f = CurrentFrame();
+        if (!f.cmdOpen) OpenCmd(f);
+        for (Frame::ActiveTimer& t : f.activeTimers) {
+            if (t.ended || t.name != name) continue;
+            vkCmdWriteTimestamp(f.cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, f.timerPool,
+                                t.endQuery);
+            t.ended = true;
+            return;
+        }
+    }
+
+    float GpuTimerLastMs(const char* name) override {
+        if (!name) return -1.0f;
+        const auto it = gpuTimerMs_.find(name);
+        return it == gpuTimerMs_.end() ? -1.0f : it->second;
+    }
+
     bool DepthAvailable() const override { return depthUsable_; }
     // Out-of-graph writes to renderer-owned render targets (e.g. the post
     // chain's persistent 1x1 exposure history) are not reliably observed here,
@@ -2093,6 +2147,17 @@ private:
         vkGetPhysicalDeviceProperties(physicalDevice_, &props);
         minUboAlignment_ = std::max<uint32_t>(props.limits.minUniformBufferOffsetAlignment, 16u);
         maxSampleCounts_ = props.limits.framebufferColorSampleCounts;
+        // GPU timers require a queue family with valid timestamps.
+        timestampValidBits_ = 0;
+        uint32_t familyCount = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice_, &familyCount, nullptr);
+        if (queueFamily_ < familyCount) {
+            std::vector<VkQueueFamilyProperties> families(familyCount);
+            vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice_, &familyCount,
+                                                     families.data());
+            timestampValidBits_ = families[queueFamily_].timestampValidBits;
+        }
+        timestampPeriod_ = timestampValidBits_ > 0 ? props.limits.timestampPeriod : 0.0f;
         NEON_LOG_CAT(neon::core::LogCategory::Gfx, neon::core::LogLevel::Info,
                      "Vulkan: using \"%s\" apiVersion=%u.%u.%u", props.deviceName,
                      VK_VERSION_MAJOR(props.apiVersion), VK_VERSION_MINOR(props.apiVersion),
@@ -2454,6 +2519,18 @@ private:
             vkCreateFence(device_, &fci, nullptr, &f.fence);
             fci.flags = 0;
             vkCreateFence(device_, &fci, nullptr, &f.readFence);
+
+            if (timestampPeriod_ > 0.0f) {
+                VkQueryPoolCreateInfo qpci{};
+                qpci.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+                qpci.queryType = VK_QUERY_TYPE_TIMESTAMP;
+                qpci.queryCount = kMaxTimerQueries;
+                if (vkCreateQueryPool(device_, &qpci, nullptr, &f.timerPool) != VK_SUCCESS) {
+                    f.timerPool = VK_NULL_HANDLE;
+                    NEON_LOG_CAT(neon::core::LogCategory::Gfx, neon::core::LogLevel::Warn,
+                                 "Vulkan: GPU timer query pool creation failed");
+                }
+            }
         }
         return true;
     }
@@ -2476,6 +2553,8 @@ private:
             if (f.progress) vkDestroySemaphore(device_, f.progress, nullptr);
             if (f.fence) vkDestroyFence(device_, f.fence, nullptr);
             if (f.readFence) vkDestroyFence(device_, f.readFence, nullptr);
+            if (f.timerPool) vkDestroyQueryPool(device_, f.timerPool, nullptr);
+            f.timerPool = VK_NULL_HANDLE;
         }
         frames_.clear();
     }
@@ -3035,6 +3114,9 @@ private:
         inFrame_ = true;
         vkWaitForFences(device_, 1, &f.fence, VK_TRUE, UINT64_MAX);
         vkResetFences(device_, 1, &f.fence);
+        HarvestGpuTimers(f);
+        f.activeTimers.clear();
+        f.timerCursor = 0;
         vkResetCommandPool(device_, f.pool, 0);
         vkResetDescriptorPool(device_, f.descPool, 0);
         // A1: the sampler sets of THIS frame come from its own pool (fence
@@ -3061,6 +3143,34 @@ private:
         if (swapTarget_) swapTarget_->clearPending = false;
         uniformsDirty_ = true;
         OpenCmd(f);
+        if (f.timerPool)
+            vkCmdResetQueryPool(f.cmd, f.timerPool, 0, kMaxTimerQueries);
+    }
+
+    // Reads completed timestamp results from the previous use of this frame's
+    // query pool (called after its fence has been waited, before the pool is
+    // reset). One-frame-delayed and stall-free, matching the GL backend.
+    void HarvestGpuTimers(Frame& f) {
+        if (!f.timerPool || timestampPeriod_ <= 0.0f) return;
+        const uint64_t validMask =
+            timestampValidBits_ >= 64 ? ~uint64_t(0) : ((uint64_t(1) << timestampValidBits_) - 1);
+        for (const Frame::ActiveTimer& t : f.activeTimers) {
+            if (!t.ended) continue;
+            uint64_t begin = 0, end = 0;
+            if (vkGetQueryPoolResults(device_, f.timerPool, t.beginQuery, 1, sizeof(begin),
+                                      &begin, sizeof(begin), VK_QUERY_RESULT_64_BIT) !=
+                VK_SUCCESS)
+                continue;
+            if (vkGetQueryPoolResults(device_, f.timerPool, t.endQuery, 1, sizeof(end), &end,
+                                      sizeof(end), VK_QUERY_RESULT_64_BIT) != VK_SUCCESS)
+                continue;
+            begin &= validMask;
+            end &= validMask;
+            if (end < begin) continue;
+            const double ns = static_cast<double>(end - begin) *
+                              static_cast<double>(timestampPeriod_);
+            gpuTimerMs_[t.name] = static_cast<float>(ns / 1e6);
+        }
     }
 
     void AcquireIfNeeded() {
@@ -3827,6 +3937,9 @@ private:
     VkFormat depthFormat_ = VK_FORMAT_D32_SFLOAT;
     uint32_t minUboAlignment_ = 256;
     VkSampleCountFlags maxSampleCounts_ = VK_SAMPLE_COUNT_1_BIT;
+    uint32_t timestampValidBits_ = 0;
+    float timestampPeriod_ = 0.0f;
+    std::unordered_map<std::string, float> gpuTimerMs_;
     uint32_t imageIndex_ = 0;
     uint32_t frameIndex_ = 0;
     bool inFrame_ = false;
