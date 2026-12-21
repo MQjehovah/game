@@ -22,6 +22,7 @@ MsgType TypeOf(const Payload& p) {
         case 10: return MsgType::LoginOk;
         case 11: return MsgType::CharList;
         case 12: return MsgType::Rpc;
+        case 13: return MsgType::AuthChallenge;
         default: return MsgType::CharList;
     }
 }
@@ -229,6 +230,8 @@ core::Result<MsgAck> MsgAck::Read(core::Deserializer& d) {
 void MsgLogin::Write(core::Serializer& s) const {
     s.WriteString(name);
     s.WriteU32(clientVersion);
+    s.WriteString(authTag);
+    s.WriteU64(authNonce);
 }
 
 core::Result<MsgLogin> MsgLogin::Read(core::Deserializer& d) {
@@ -243,7 +246,28 @@ core::Result<MsgLogin> MsgLogin::Read(core::Deserializer& d) {
     if (!clientVersion.Ok())
         return core::Result<MsgLogin>::Err("net: login clientVersion truncated");
     m.clientVersion = clientVersion.Value();
+    core::Result<std::string> authTag = d.ReadString();
+    if (!authTag.Ok()) return core::Result<MsgLogin>::Err("net: login authTag truncated");
+    if (authTag.Value().size() > 128)
+        return core::Result<MsgLogin>::Err("net: login authTag exceeds 128 bytes");
+    m.authTag = std::move(authTag.Value());
+    core::Result<uint64_t> authNonce = d.ReadU64();
+    if (!authNonce.Ok()) return core::Result<MsgLogin>::Err("net: login authNonce truncated");
+    m.authNonce = authNonce.Value();
     return core::Result<MsgLogin>::Ok(std::move(m));
+}
+
+void MsgAuthChallenge::Write(core::Serializer& s) const {
+    s.WriteU64(nonce);
+}
+
+core::Result<MsgAuthChallenge> MsgAuthChallenge::Read(core::Deserializer& d) {
+    MsgAuthChallenge m;
+    core::Result<uint64_t> nonce = d.ReadU64();
+    if (!nonce.Ok())
+        return core::Result<MsgAuthChallenge>::Err("net: authChallenge nonce truncated");
+    m.nonce = nonce.Value();
+    return core::Result<MsgAuthChallenge>::Ok(std::move(m));
 }
 
 void MsgLoginOk::Write(core::Serializer& s) const {
@@ -456,6 +480,12 @@ core::Result<DecodedMessage> MessageCodec::Decode(const uint8_t* data, size_t si
         }
         case MsgType::Rpc: {
             core::Result<MsgRpc> m = MsgRpc::Read(d);
+            if (!m.Ok()) return core::Result<DecodedMessage>::Err(m.Error());
+            out.payload = std::move(m.Value());
+            break;
+        }
+        case MsgType::AuthChallenge: {
+            core::Result<MsgAuthChallenge> m = MsgAuthChallenge::Read(d);
             if (!m.Ok()) return core::Result<DecodedMessage>::Err(m.Error());
             out.payload = std::move(m.Value());
             break;

@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "neon/neon.hpp"
+#include "neon/net/auth.hpp"
 #include "neon/net/protocol.hpp"
 #include "helpers.hpp"
 
@@ -302,6 +303,7 @@ TEST(ProtocolEnumVariantConsistency) {
         {net::MsgType::Login, net::MsgLogin{"n", 3u}, 10},
         {net::MsgType::LoginOk, net::MsgLoginOk{12u, 13u}, 11},
         {net::MsgType::CharList, net::MsgCharList{}, 12},
+        {net::MsgType::AuthChallenge, net::MsgAuthChallenge{14u}, 14},
     };
     for (const Entry& e : entries) {
         core::Result<std::vector<uint8_t>> enc = codec.Encode(e.type, 0, e.payload);
@@ -354,6 +356,69 @@ TEST(ProtocolBadVersion) {
     s.WriteString("x");
     s.WriteU32(1);
     CHECK(!codec.Decode(s.Data()).Ok());
+}
+
+// D3: HMAC-SHA256 known-answer vectors (RFC 4231 cases 2 and 6).
+TEST(NetAuthHmacKnownVectors) {
+    const std::string tag =
+        net::HmacSha256Hex("Jefe", "what do ya want for nothing?");
+    CHECK_EQ(tag,
+             std::string("5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"));
+
+    std::vector<uint8_t> longKey(131, 0xaa);
+    const std::string msg = "Test Using Larger Than Block-Size Key - Hash Key First";
+    const net::AuthTag mac =
+        net::HmacSha256(longKey.data(), longKey.size(), msg.data(), msg.size());
+    std::string hex;
+    static const char* kDigits = "0123456789abcdef";
+    for (uint8_t b : mac) {
+        hex.push_back(kDigits[b >> 4]);
+        hex.push_back(kDigits[b & 0x0f]);
+    }
+    CHECK_EQ(hex,
+             std::string("60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"));
+}
+
+// Login challenge-response tags bind the name, client version and nonce; a
+// tampered message, wrong secret or wrong nonce all fail verification.
+TEST(NetAuthLoginTagVerification) {
+    const std::string secret = "s3cret";
+    const std::string tag = net::ComputeLoginTag(secret, "alice", net::kProtocolVersion, 12345);
+    CHECK(net::VerifyLoginTag(secret, "alice", net::kProtocolVersion, 12345, tag));
+    CHECK(!net::VerifyLoginTag("other", "alice", net::kProtocolVersion, 12345, tag));
+    CHECK(!net::VerifyLoginTag(secret, "bob", net::kProtocolVersion, 12345, tag));
+    CHECK(!net::VerifyLoginTag(secret, "alice", net::kProtocolVersion + 1, 12345, tag));
+    CHECK(!net::VerifyLoginTag(secret, "alice", net::kProtocolVersion, 12346, tag));
+    std::string tampered = tag;
+    tampered[0] = tampered[0] == '0' ? '1' : '0';
+    CHECK(!net::VerifyLoginTag(secret, "alice", net::kProtocolVersion, 12345, tampered));
+    CHECK(!net::VerifyLoginTag(secret, "alice", net::kProtocolVersion, 12345, "short"));
+}
+
+TEST(ProtocolLoginAuthRoundTrip) {
+    net::MessageCodec codec;
+    net::MsgLogin in{"alice", net::kProtocolVersion,
+                     net::ComputeLoginTag("s3cret", "alice", net::kProtocolVersion, 99), 99};
+    core::Result<std::vector<uint8_t>> enc = codec.Encode(net::MsgType::Login, 3, in);
+    CHECK(enc.Ok());
+    core::Result<net::DecodedMessage> dec = codec.Decode(enc.Value());
+    CHECK(dec.Ok());
+    CHECK(Holds<net::MsgLogin>(dec.Value()));
+    const net::MsgLogin& out = std::get<net::MsgLogin>(dec.Value().payload);
+    CHECK_EQ(out.name, in.name);
+    CHECK_EQ(out.clientVersion, in.clientVersion);
+    CHECK_EQ(out.authTag, in.authTag);
+    CHECK_EQ(out.authNonce, in.authNonce);
+
+    net::MsgAuthChallenge challengeIn{0x1122334455667788ull};
+    core::Result<std::vector<uint8_t>> cenc =
+        codec.Encode(net::MsgType::AuthChallenge, 4, challengeIn);
+    CHECK(cenc.Ok());
+    core::Result<net::DecodedMessage> cdec = codec.Decode(cenc.Value());
+    CHECK(cdec.Ok());
+    CHECK(Holds<net::MsgAuthChallenge>(cdec.Value()));
+    CHECK_EQ(std::get<net::MsgAuthChallenge>(cdec.Value().payload).nonce,
+             challengeIn.nonce);
 }
 
 TEST(ProtocolOversizedEntityCount) {

@@ -8,6 +8,7 @@
 #include <unordered_map>
 
 #include "neon/core/log.hpp"
+#include "neon/net/auth.hpp"
 #include "neon/physics/jolt_world.hpp"
 #include "neon/script/bindings.hpp"
 
@@ -431,6 +432,44 @@ void GameServer::HandleLogin(const net::NetAddress& addr, const net::MsgLogin& l
         return;
     }
 
+    // D3 HMAC challenge-response login. A configured secret requires the
+    // client to echo a fresh, single-use nonce with a valid HMAC-SHA256 tag;
+    // replaying an old response fails because the nonce is consumed on success
+    // and expires after authChallengeWindowMs.
+    if (!cfg_.authSecret.empty()) {
+        if (login.authTag.empty()) {
+            const bool expired = cfg_.authChallengeWindowMs > 0 &&
+                                 (nowMs_ < c.authChallengeAtMs ||
+                                  nowMs_ - c.authChallengeAtMs > cfg_.authChallengeWindowMs);
+            if (c.authNonce == 0 || expired) {
+                c.authNonce = NextAuthNonce();
+                c.authChallengeAtMs = nowMs_;
+            }
+            SendAuthChallenge(c);
+            return;
+        }
+        const bool nonceMatches = c.authNonce != 0 && login.authNonce == c.authNonce;
+        const bool fresh = cfg_.authChallengeWindowMs == 0 ||
+                           (nowMs_ >= c.authChallengeAtMs &&
+                            nowMs_ - c.authChallengeAtMs <= cfg_.authChallengeWindowMs);
+        const bool tagValid =
+            nonceMatches && fresh &&
+            net::VerifyLoginTag(cfg_.authSecret, login.name, login.clientVersion, c.authNonce,
+                                login.authTag);
+        if (!tagValid) {
+            NEON_LOG_CAT(core::LogCategory::Net, core::LogLevel::Warn,
+                         "server: login auth failed for client %llu (%s:%u) name='%s'",
+                         static_cast<unsigned long long>(c.clientId), addr.host.c_str(),
+                         addr.port, login.name.c_str());
+            c.authNonce = 0; // invalidate: a retry must start a fresh challenge
+            return;
+        }
+        c.authNonce = 0; // consume the nonce: captured responses cannot replay
+        NEON_LOG_CAT(core::LogCategory::Net, core::LogLevel::Debug,
+                     "server: client %llu authenticated via HMAC challenge",
+                     static_cast<unsigned long long>(c.clientId));
+    }
+
     if (c.accountId == 0) {
         c.accountId = ++nextAccountId_;
         accountToClient_[c.accountId] = addr;
@@ -586,6 +625,26 @@ void GameServer::SendWelcome(Client& c) {
         NEON_LOG_CAT(core::LogCategory::Net, core::LogLevel::Warn,
                      "server: welcome to client %llu deferred (%s)",
                      static_cast<unsigned long long>(c.clientId), st.Error().c_str());
+}
+
+void GameServer::SendAuthChallenge(Client& c) {
+    net::MsgAuthChallenge challenge{c.authNonce};
+    core::Status st = c.chan.Send(static_cast<uint8_t>(net::MsgType::AuthChallenge),
+                                  net::EncodeBody(challenge));
+    if (!st.Ok())
+        NEON_LOG_CAT(core::LogCategory::Net, core::LogLevel::Warn,
+                     "server: auth challenge to client %llu deferred (%s)",
+                     static_cast<unsigned long long>(c.clientId), st.Error().c_str());
+}
+
+uint64_t GameServer::NextAuthNonce() {
+    ++authNonceCounter_;
+    // SplitMix64 mixing: non-zero, unpredictable-looking and never repeats.
+    uint64_t z = authNonceCounter_ + 0x9E3779B97F4A7C15ull;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+    z ^= z >> 31;
+    return z == 0 ? 1 : z;
 }
 
 void GameServer::SendLoginOk(Client& c) {

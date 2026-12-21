@@ -129,6 +129,11 @@ public:
         // wider only replicate the nearby ones.
         float aoiCellSize = AoiGrid::kDefaultCellSize;
         int aoiRadiusCells = 1;
+        // D3 session auth: when non-empty, MsgLogin must answer a single-use
+        // server nonce with HMAC-SHA256(secret, name|clientVersion|nonce).
+        // Empty keeps the v0 anonymous login path (tests / trusted LAN).
+        std::string authSecret;
+        uint64_t authChallengeWindowMs = 30000;
     };
 
     bool Start(const Config& cfg);
@@ -197,6 +202,9 @@ private:
         uint32_t inputsThisWindow = 0;
         uint64_t inputWindowStartMs = 0;
         uint32_t violations = 0;
+        // D3 login auth challenge state (single-use nonce).
+        uint64_t authNonce = 0;
+        uint64_t authChallengeAtMs = 0;
     };
 
     void PumpNetwork(uint64_t nowMs);
@@ -221,6 +229,8 @@ private:
     Client* ClientById(uint64_t id);
     void SendWelcome(Client& c);
     void SendLoginOk(Client& c);
+    void SendAuthChallenge(Client& c);
+    uint64_t NextAuthNonce();
     void SendCharList(Client& c);
     void SendPong(Client& c, uint64_t sendTime);
     void SendDespawn(Client& c, uint64_t entityId);
@@ -279,6 +289,7 @@ private:
     net::NetAddress controllerAddr_;
     uint64_t nextClientId_ = 0;
     uint64_t nextAccountId_ = 0;
+    uint64_t authNonceCounter_ = 0;
     // v0 anonymous account registry (T6.6): accountId -> the client address it
     // is bound to. A future real auth flow can replace the accept-with-counter
     // with a credential lookup while keeping this map as the session table.

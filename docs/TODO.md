@@ -193,6 +193,9 @@
   `BENCH-GPU` 在 Vulkan 后端输出 scene/post ms；Vulkan 配置编译与 smoke/bench 验证通过。
 - **2026-12-21 音频效果链/2D 声像**：`MixEffectProcessor`（主总线低通 + 反馈混响）+
   `Play2D` 固定声像 API 接入 miniaudio 后端；单测 874/874。
+- **2026-12-21 网络登录鉴权（D3）**：HMAC-SHA256 挑战应答 `MsgAuthChallenge` +
+  `MsgLogin` 标签/nonce；服务端一次性 nonce 消费防重放，`--auth-secret` 开关；
+  单测 878/878、smoke 0 失败。
 
 ---
 

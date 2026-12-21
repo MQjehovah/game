@@ -125,6 +125,18 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.2w 本轮新增：网络登录 HMAC-SHA256 挑战应答 + 防重放（D3）
+
+- 新增 `neon/net/auth.hpp/.cpp`：纯 C++ SHA-256 / HMAC-SHA256、常量时间比较、
+  登录规范消息与标签生成/校验（RFC 4231 向量单测覆盖）。
+- 协议 v6：`MsgLogin` 追加 `authTag`/`authNonce`，新增 `MsgAuthChallenge{nonce}`；
+  服务端 `Config::authSecret` 非空时强制挑战应答：每次下发一次性 nonce（30s 过期），
+  校验 HMAC 成功即消费 nonce，重放捕获的响应被拒绝；空 secret 保持匿名登录兼容。
+- 服务端/客户端 CLI 新增 `--auth-secret S`；`neon_server --auth-secret` 与
+  `neon_game --auth-secret` 自动完成挑战应答。
+- 新增 4 项单测（HMAC 向量、标签校验、协议往返、服务端错误密钥+重放拒绝）：
+  单测 878/878；编辑器 smoke 0 失败。
+
 ### 2.2v 本轮新增：音频主总线效果链 + 2D 定点声道
 
 - `mixer.hpp` 新增 `MixEffectParams` / `MixEffectProcessor`：主总线可选一阶低通 +

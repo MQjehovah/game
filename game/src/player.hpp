@@ -64,6 +64,7 @@ struct PlayerConfig {
     bool spectate = false;
     bool mobaAutostart = false;   // --moba-autostart: debug driver (auto room + start + move)
     std::string playerName = "neon_player"; // --name <n>: anonymous login name (T6.6)
+    std::string authSecret;       // --auth-secret <s>: answer server HMAC login challenges (D3)
     std::string scriptsDir;       // --scripts DIR: scene script base (loose scene mode)
     std::string looseScenePath;   // --scene <path.json> in connect mode (direct file)
     int connectTicks = 0;         // --ticks <n>: run n frames then exit (connect smoke)

@@ -9,6 +9,7 @@
 #include "font_data.hpp"
 #include "neon/assets/asset_variants.hpp"
 #include "neon/core/pack.hpp"
+#include "neon/net/auth.hpp"
 #include "neon/io/vfs.hpp"
 #include "neon/physics/jolt_world.hpp"
 #define STB_IMAGE_WRITE_IMPLEMENTATION
@@ -871,6 +872,27 @@ void PlayerApp::OnClientMessage(const net::DecodedMessage& msg) {
             SendJoin(); // logged in: now join the game (welcome follows)
             break;
         }
+        case net::MsgType::AuthChallenge: {
+            const net::MsgAuthChallenge& challenge =
+                std::get<net::MsgAuthChallenge>(msg.payload);
+            if (cfg_.authSecret.empty()) {
+                NEON_LOG_CAT(neon::core::LogCategory::Net, neon::core::LogLevel::Warn,
+                             "client: server requires login auth but --auth-secret is empty");
+                break;
+            }
+            net::MsgLogin login{cfg_.playerName, net::kProtocolVersion};
+            login.authNonce = challenge.nonce;
+            login.authTag = net::ComputeLoginTag(cfg_.authSecret, cfg_.playerName,
+                                                 net::kProtocolVersion, challenge.nonce);
+            core::Status st = clientChan_.Send(static_cast<uint8_t>(net::MsgType::Login),
+                                               client::EncodeBody(login));
+            if (!st.Ok())
+                NEON_LOG_ERROR("client: auth login send failed: %s", st.Error().c_str());
+            else
+                NEON_LOG_CAT(neon::core::LogCategory::Net, neon::core::LogLevel::Debug,
+                             "client: answered login auth challenge");
+            break;
+        }
         case net::MsgType::CharList: {
             const net::MsgCharList& list = std::get<net::MsgCharList>(msg.payload);
             std::string names;
@@ -913,6 +935,7 @@ void PlayerApp::OnClientMessage(const net::DecodedMessage& msg) {
         case net::MsgType::Spawn:
         case net::MsgType::Ping:
         case net::MsgType::Ack:
+        case net::MsgType::Login:
             break; // client-authoritative messages are ignored
     }
 }

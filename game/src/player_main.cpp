@@ -55,6 +55,7 @@ void PrintHelp() {
         "  --spectate                 with --connect: observe only (no input/prediction)\n"
         "                             local prediction + snapshot interpolation + reconcile\n"
         "  --name <n>                 anonymous login name (T6.6; default neon_player)\n"
+        "  --auth-secret <s>          answer the server's HMAC login challenge (D3)\n"
         "  --mod <dir>                Mod overlay dir mounted over the base pack\n"
         "                             (repeatable; later mods win)\n"
         "  --scripts DIR              scene script base dir (loose --scene mode; defaults\n"
@@ -127,6 +128,8 @@ int main(int argc, char** argv) {
             }
         } else if (std::strcmp(argv[i], "--name") == 0 && i + 1 < argc) {
             cfg.playerName = argv[++i];
+        } else if (std::strcmp(argv[i], "--auth-secret") == 0 && i + 1 < argc) {
+            cfg.authSecret = argv[++i];
         } else if (std::strcmp(argv[i], "--spectate") == 0) {
             cfg.spectate = true;
         } else if (std::strcmp(argv[i], "--moba-autostart") == 0) {

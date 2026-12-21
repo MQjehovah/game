@@ -3,6 +3,7 @@
 #include <vector>
 
 #include "neon/neon.hpp"
+#include "neon/net/auth.hpp"
 #include "game_server.hpp"
 #include "helpers.hpp"
 
@@ -92,6 +93,12 @@ struct LoopbackClient {
     bool loggedIn = false; // T6.6: MsgLoginOk received
     uint64_t accountId = 0;
     uint32_t loginTick = 0;
+    // D3 auth challenge-response state for the optional HMAC login test.
+    std::string authSecret;
+    std::string lastName;
+    size_t authChallenges = 0;
+    net::MsgLogin lastAuthResponse;
+    bool hasAuthResponse = false;
     std::vector<net::MsgCharList> charLists;
     size_t pongs = 0;
     std::vector<net::MsgSnapshot> snapshots;
@@ -126,6 +133,22 @@ struct LoopbackClient {
             loggedIn = true;
             accountId = ok.accountId;
             loginTick = ok.tick;
+        } else if (m.header.msgId == static_cast<uint8_t>(net::MsgType::AuthChallenge)) {
+            ++authChallenges;
+            if (!authSecret.empty()) {
+                const net::MsgAuthChallenge& ch =
+                    std::get<net::MsgAuthChallenge>(m.payload);
+                net::MsgLogin resp;
+                resp.name = lastName.empty() ? "authuser" : lastName;
+                resp.clientVersion = net::kProtocolVersion;
+                resp.authNonce = ch.nonce;
+                resp.authTag = net::ComputeLoginTag(authSecret, resp.name,
+                                                    resp.clientVersion, ch.nonce);
+                lastAuthResponse = resp;
+                hasAuthResponse = true;
+                chan.Send(static_cast<uint8_t>(net::MsgType::Login),
+                          server::EncodeBody(resp));
+            }
         } else if (m.header.msgId == static_cast<uint8_t>(net::MsgType::CharList)) {
             charLists.push_back(std::get<net::MsgCharList>(m.payload));
         } else if (m.header.msgId == static_cast<uint8_t>(net::MsgType::Snapshot)) {
@@ -190,6 +213,7 @@ struct LoopbackClient {
     }
 
     void SendLogin(const std::string& name, uint32_t clientVersion) {
+        lastName = name;
         net::MsgLogin m{name, clientVersion};
         CHECK(chan.Send(static_cast<uint8_t>(net::MsgType::Login), server::EncodeBody(m)).Ok());
     }
@@ -1085,5 +1109,54 @@ TEST(ServerWorldHashChecksum) {
         if (r.name == "world.hash" && r.argsJson.find("hash") != std::string::npos)
             gotHash = true;
     CHECK(gotHash);
+    server.Shutdown();
+}
+
+// D3 HMAC login: with authSecret configured the server challenges the login,
+// accepts a valid response, rejects a wrong secret and rejects replaying a
+// captured response after its single-use nonce was consumed.
+TEST(ServerLoginHmacAuthChallengeAndReplay) {
+    test::TempDir tmp;
+    WriteSceneFixture(tmp.Str());
+    server::GameServer::Config cfg = SceneCfg(tmp.Str(), 4242);
+    cfg.authSecret = "top-secret";
+    server::GameServer server;
+    CHECK(server.Start(cfg));
+
+    LoopbackClient bad;
+    bad.authSecret = "wrong-secret";
+    bad.BindAndPeer(server.Port());
+    LoopbackClient good;
+    good.authSecret = "top-secret";
+    good.BindAndPeer(server.Port());
+
+    uint64_t now = 0;
+    auto stepBoth = [&]() {
+        now += 17;
+        server.Step(now);
+        bad.Pump(now);
+        good.Pump(now);
+    };
+    bad.SendLogin("alice", net::kProtocolVersion);
+    good.SendLogin("bob", net::kProtocolVersion);
+    for (int i = 0; i < 200 && (!good.loggedIn || good.charLists.empty()); ++i) stepBoth();
+
+    CHECK(good.loggedIn);
+    CHECK(good.authChallenges >= 1);
+    CHECK_EQ(good.charLists.size(), 1u);
+    CHECK(good.hasAuthResponse);
+    CHECK(!bad.loggedIn);
+    CHECK(bad.authChallenges >= 1);
+
+    // Replay the captured response: the nonce was consumed, so the server must
+    // refuse to log the same client in again.
+    good.loggedIn = false;
+    good.accountId = 0;
+    CHECK(good.chan.Send(static_cast<uint8_t>(net::MsgType::Login),
+                         server::EncodeBody(good.lastAuthResponse))
+              .Ok());
+    for (int i = 0; i < 40; ++i) stepBoth();
+    CHECK(!good.loggedIn);
+
     server.Shutdown();
 }

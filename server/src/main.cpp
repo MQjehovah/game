@@ -42,6 +42,7 @@ void PrintUsage(const char* prog) {
         "  --physics B   physics backend: 'jolt' (default when compiled) or\n"
         "                'custom' (deterministic sphere/AABB solver)\n"
         "  --loopback    bind 127.0.0.1 instead of 0.0.0.0\n"
+        "  --auth-secret S  require HMAC login challenge-response with secret S\n"
         "  --help        show this help\n",
         prog);
 }
@@ -119,6 +120,9 @@ int main(int argc, char** argv) {
             if (v) cfg.physicsBackend = v;
         } else if (arg == "--loopback") {
             cfg.loopback = true;
+        } else if (arg == "--auth-secret") {
+            const char* v = value("--auth-secret");
+            if (v) cfg.authSecret = v;
         } else {
             std::printf("error: unknown option '%s'\n", arg.c_str());
             PrintUsage(argv[0]);

@@ -45,6 +45,7 @@ add_library(neon_core STATIC
   engine/src/ecs/task_graph.cpp
   engine/src/ecs/system_scheduler.cpp
   engine/src/net/protocol.cpp
+  engine/src/net/auth.cpp
   engine/src/net/socket.cpp
   engine/src/net/reliable.cpp
   engine/src/nav/nav_grid.cpp

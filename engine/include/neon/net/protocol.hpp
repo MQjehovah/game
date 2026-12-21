@@ -46,7 +46,8 @@ std::vector<uint8_t> EncodeBody(const T& msg) {
 // v2 -> v3: added the account/login + character-select messages
 // (MsgLogin/MsgLoginOk/MsgCharList, T6.6 placeholder auth).
 // v3 -> v4: added MsgRpc (P2-4 production RPC: named call + JSON args).
-inline constexpr uint8_t kProtocolVersion = 5; // v5: snapshot fragmentation (B13)
+// v5 -> v6: MsgLogin auth fields + MsgAuthChallenge (D3 HMAC challenge-response).
+inline constexpr uint8_t kProtocolVersion = 6; // v6: login HMAC auth challenge
 
 // Hard caps applied on decode to hostile input. Strings longer than
 // kMaxStringBytes and snapshots with more than kMaxSnapshotEntities entries
@@ -76,6 +77,7 @@ enum class MsgType : uint8_t {
     LoginOk = 11,
     CharList = 12,
     Rpc = 13,
+    AuthChallenge = 14,
 };
 
 // Logical header of a decoded frame. The magic + CRC halves of the wire header
@@ -185,8 +187,21 @@ struct MsgAck {
 struct MsgLogin {
     std::string name;
     uint32_t clientVersion = 0;
+    // D3: HMAC-SHA256 hex tag over the server's AuthChallenge nonce. Empty for
+    // an anonymous / initial login that a secret-protected server answers with
+    // MsgAuthChallenge.
+    std::string authTag;
+    uint64_t authNonce = 0;
     void Write(core::Serializer& s) const;
     static core::Result<MsgLogin> Read(core::Deserializer& d);
+};
+
+// D3: server nonce challenge for HMAC login authentication. Single-use; the
+// client echoes it back in MsgLogin.authNonce with the computed authTag.
+struct MsgAuthChallenge {
+    uint64_t nonce = 0;
+    void Write(core::Serializer& s) const;
+    static core::Result<MsgAuthChallenge> Read(core::Deserializer& d);
 };
 
 // Server acceptance of a login: assigned account id + current simulation tick.
@@ -231,7 +246,7 @@ struct MsgRpc {
 // Type-erased payload of any message; alternative order matches MsgType ids.
 using Payload = std::variant<MsgJoin, MsgWelcome, MsgInput, MsgSnapshot, MsgSpawn,
                              MsgDespawn, MsgPing, MsgPong, MsgAck, MsgLogin,
-                             MsgLoginOk, MsgCharList, MsgRpc>;
+                             MsgLoginOk, MsgCharList, MsgRpc, MsgAuthChallenge>;
 
 // A fully decoded and validated frame.
 struct DecodedMessage {
