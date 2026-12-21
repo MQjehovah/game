@@ -125,6 +125,20 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.2t 本轮新增：RenderTargetCache + FrameGraph 执行计划缓存（C4 部分）
+
+- 新增 `RenderTargetCache`（`neon/gfx/render_target_cache.hpp/.cpp`）：以稳定整数 key
+  声明式管理辅助 RT（描述符 = 宽高/浮点/MSAA/深度），首次使用创建、描述符变化自动
+  销毁+重建并回报 `recreated`，`BeginFrame` 自动回收连续两帧未使用的 target（保留一帧
+  宽限以支持跨帧采样，如平面反射/折射 grab）；支持 `Get/ColorTexture/Release/DestroyAll`。
+- Renderer 的平面水体反射目标与不透明场景颜色 grab 迁移到 `transientTargets_`，
+  删除手写 `reflectionRT_/reflectionTex_/reflectionW_/reflectionH_` 与
+  `sceneColorCopy_/sceneColorTex_/sceneColorW_/sceneColorH_` 及 Shutdown 手工释放。
+- `FrameGraph::Execute` 缓存拓扑排序与每资源最后使用索引：`AddPass`/`SetPassEnabled`
+  递增版本号，仅结构变化时重算；每帧不再重建依赖图/执行顺序。
+- 新增 3 项单测（缓存生命周期/回收、描述符变化/深度目标、计划缓存与开关切换）：
+  单测 872/872；编辑器 smoke 0 失败；RV bench `draw.setup=0.99ms draw.main=2.12ms`。
+
 ### 2.2s 本轮新增：性能面板阶段时间线
 
 - 编辑器性能面板在阶段耗时表下方新增 scope 选择器 + 时间线曲线（最近 120 帧），

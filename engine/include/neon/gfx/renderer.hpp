@@ -15,6 +15,7 @@
 #include "neon/gfx/material.hpp"
 #include "neon/gfx/mesh.hpp"
 #include "neon/gfx/post_graph.hpp"
+#include "neon/gfx/render_target_cache.hpp"
 #include "neon/gfx/scene_state.hpp"
 #include "neon/gfx/threaded_backend.hpp"
 #include "neon/gfx/upload_thread.hpp"
@@ -819,21 +820,20 @@ private:
     // B4: single-sample depth target resolved from the MSAA HDR depth so the post
     // chain can sample the main pass depth instead of redrawing the casters.
     RenderTargetHandle hdrDepthRT_;
+    // Renderer-owned auxiliary targets (planar reflection, opaque-scene colour
+    // grab). The cache creates them on first use, re-creates on descriptor
+    // change (resize / render-scale switch) and releases targets that stop
+    // being used automatically.
+    static constexpr uint32_t kTargetReflection = 1;
+    static constexpr uint32_t kTargetSceneColor = 2;
+    RenderTargetCache transientTargets_;
     // Planar water reflection target (half-res float) + the VP used to render it.
-    RenderTargetHandle reflectionRT_;
-    TextureHandle reflectionTex_;
     math::Mat4 reflectionVP_ = math::Mat4::Identity();
-    int reflectionW_ = 0;
-    int reflectionH_ = 0;
     bool reflectionReady_ = false; // a valid reflection exists (from last frame)
     bool waterPresent_ = false;    // a water material was drawn this frame
     float waterReflectionStrength_ = 0.85f;
     bool planarReflectionEnabled_ = true; // render the mirrored-camera water reflection
-    // Opaque-scene grab for water refraction (colour copy + resolved depth).
-    RenderTargetHandle sceneColorCopy_;
-    TextureHandle sceneColorTex_;
-    int sceneColorW_ = 0;
-    int sceneColorH_ = 0;
+    // Opaque-scene grab for water refraction (target lives in transientTargets_).
     bool transparentGrabbed_ = false;
     bool depthResolved_ = false;
     // Set false the first time ResolveDepth() fails with valid targets, so the

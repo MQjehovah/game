@@ -129,12 +129,7 @@ void Renderer::Shutdown() {
     if (downsampleShader_.Valid()) backend_->DestroyShader(downsampleShader_);
     if (upsampleAddShader_.Valid()) backend_->DestroyShader(upsampleAddShader_);
     if (compositeShader_.Valid()) backend_->DestroyShader(compositeShader_);
-    if (reflectionRT_.Valid()) backend_->DestroyRenderTarget(reflectionRT_);
-    reflectionRT_ = {};
-    reflectionTex_ = {};
-    if (sceneColorCopy_.Valid()) backend_->DestroyRenderTarget(sceneColorCopy_);
-    sceneColorCopy_ = {};
-    sceneColorTex_ = {};
+    transientTargets_.DestroyAll(*backend_);
     if (probeQuadMesh_.Valid()) backend_->DestroyMesh(probeQuadMesh_);
     if (postQuadMesh_.Valid()) backend_->DestroyMesh(postQuadMesh_);
     shadowSystem_.Shutdown(*backend_);
@@ -337,6 +332,7 @@ void Renderer::BeginFrame(const Color& clearColor, float clearDepth) {
     // its finals); return its exported/pooled targets and clear the "already
     // composited this frame" latch.
     postGraph_.ResetFrame();
+    if (backend_) transientTargets_.BeginFrame(*backend_);
     ssaoCasters_.clear();
     softDepthReady_ = false;
     waterPresent_ = false;
@@ -943,12 +939,15 @@ void Renderer::DrawMesh(const Mesh& mesh, const Material& material, const math::
         // Planar reflection (rendered at the END of last frame for this frame to
         // sample). Unit 9; disabled until at least one reflection frame exists.
         waterPresent_ = true;
-        backend_->BindTexture(9, reflectionReady_ ? reflectionTex_ : white_);
+        const TextureHandle reflectionTex =
+            reflectionReady_ ? transientTargets_.ColorTexture(kTargetReflection) : TextureHandle{};
+        const bool reflectionValid = reflectionTex.Valid();
+        backend_->BindTexture(9, reflectionValid ? reflectionTex : white_);
         backend_->SetUniformInt("uReflectionTex", 9);
         backend_->SetUniformMat4("uReflectionVP", reflectionVP_);
         backend_->SetUniformFloat("uReflectionStrength", material.waterReflection);
         backend_->SetUniformFloat("uWaterFoam", material.waterFoam);
-        backend_->SetUniformInt("uReflectionEnabled", reflectionReady_ ? 1 : 0);
+        backend_->SetUniformInt("uReflectionEnabled", reflectionValid ? 1 : 0);
         // Screen-space refraction: opaque scene colour (unit 4) + resolved depth
         // (unit 3), grabbed by the draw system at the opaque->transparent
         // boundary. Packed into uWaterParams2 (specPower, refraction, absorb,
@@ -957,10 +956,11 @@ void Renderer::DrawMesh(const Mesh& mesh, const Material& material, const math::
         float refraction = 0.0f, absorb = 0.0f, refrEnabled = 0.0f;
         if (!refrOff && transparentGrabbed_ && hdrDepthRT_.Valid()) {
             const TextureHandle depthTex = backend_->RenderTargetDepthTexture(hdrDepthRT_);
-            if (depthTex.Valid() && sceneColorTex_.Valid()) {
+            const TextureHandle sceneColor = transientTargets_.ColorTexture(kTargetSceneColor);
+            if (depthTex.Valid() && sceneColor.Valid()) {
                 backend_->BindTexture(3, depthTex);
                 backend_->SetUniformInt("uSceneDepth", 3);
-                backend_->BindTexture(4, sceneColorTex_);
+                backend_->BindTexture(4, sceneColor);
                 backend_->SetUniformInt("uSceneColor", 4);
                 backend_->SetUniformVec2(
                     "uScreenSize", {static_cast<float>(hdrW_), static_cast<float>(hdrH_)});
@@ -2003,20 +2003,16 @@ void Renderer::BeginTransparentPass() {
     // no-op without MSAA), then copy the colour and resolve the depth so the
     // water program can sample what is behind the surface.
     ResolveMainTarget();
-    const int w = hdrW_, h = hdrH_;
-    if (!sceneColorCopy_.Valid() || sceneColorW_ != w || sceneColorH_ != h) {
-        if (sceneColorCopy_.Valid()) backend_->DestroyRenderTarget(sceneColorCopy_);
-        sceneColorCopy_ = backend_->CreateRenderTarget(w, h, true);
-        sceneColorTex_ =
-            sceneColorCopy_.Valid() ? backend_->RenderTargetColorTexture(sceneColorCopy_)
-                                    : TextureHandle{};
-        sceneColorW_ = w;
-        sceneColorH_ = h;
-    }
-    if (sceneColorCopy_.Valid() && sceneColorTex_.Valid())
-        backend_->ResolveRenderTarget(hdrRT_, sceneColorCopy_);
+    RenderTargetDesc desc;
+    desc.width = hdrW_;
+    desc.height = hdrH_;
+    desc.floatColor = true;
+    const RenderTargetHandle copy =
+        transientTargets_.Acquire(*backend_, kTargetSceneColor, desc);
+    const TextureHandle colorTex = transientTargets_.ColorTexture(kTargetSceneColor);
+    if (copy.Valid() && colorTex.Valid()) backend_->ResolveRenderTarget(hdrRT_, copy);
     EnsureSoftDepth(); // resolves the main depth to hdrDepthRT_ (no-op if MSAA off)
-    transparentGrabbed_ = sceneColorTex_.Valid();
+    transparentGrabbed_ = colorTex.Valid();
 }
 
 void Renderer::RenderPlanarReflection() {
@@ -2025,24 +2021,23 @@ void Renderer::RenderPlanarReflection() {
     if (!waterPresent_ || ssaoCasters_.empty()) return;
     const int rw = std::max(hdrW_ / 2, 1);
     const int rh = std::max(hdrH_ / 2, 1);
-    if (!reflectionRT_.Valid() || reflectionW_ != rw || reflectionH_ != rh) {
-        if (reflectionRT_.Valid()) backend_->DestroyRenderTarget(reflectionRT_);
-        reflectionRT_ = backend_->CreateRenderTarget(rw, rh, true);
-        reflectionTex_ =
-            reflectionRT_.Valid() ? backend_->RenderTargetColorTexture(reflectionRT_)
-                                  : TextureHandle{};
-        reflectionW_ = rw;
-        reflectionH_ = rh;
-        reflectionReady_ = false;
-    }
-    if (!reflectionRT_.Valid() || !reflectionTex_.Valid()) return;
+    RenderTargetDesc desc;
+    desc.width = rw;
+    desc.height = rh;
+    desc.floatColor = true;
+    bool recreated = false;
+    const RenderTargetHandle reflectionRT =
+        transientTargets_.Acquire(*backend_, kTargetReflection, desc, &recreated);
+    if (recreated) reflectionReady_ = false;
+    const TextureHandle reflectionTex = transientTargets_.ColorTexture(kTargetReflection);
+    if (!reflectionRT.Valid() || !reflectionTex.Valid()) return;
     // Mirror the camera across the water plane (y = 0): reflectionVP = VP * M,
     // M = diag(1, -1, 1, 1). The reflected image aligns with the main camera's
     // screen, so the water shader projects its own surface point through this VP.
     math::Mat4 mirror = math::Mat4::Identity();
     mirror.m[5] = -1.0f;
     reflectionVP_ = sceneState_.ViewProjection() * mirror;
-    backend_->BindRenderTarget(reflectionRT_);
+    backend_->BindRenderTarget(reflectionRT);
     backend_->SetViewport(0, 0, rw, rh);
     backend_->SetScissor(0, 0, 0, 0, false);
     const Color& top = sceneState_.SkyTop();

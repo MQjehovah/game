@@ -3,6 +3,7 @@
 
 #include "neon/gfx/frame_graph.hpp"
 #include "neon/gfx/post_graph.hpp"
+#include "neon/gfx/render_target_cache.hpp"
 #include "helpers.hpp"
 #include "test_backend.hpp"
 
@@ -36,6 +37,36 @@ public:
         sampleArgs.push_back(samples);
         ++createCount;
         return {static_cast<uint32_t>(createCount)};
+    }
+};
+
+// Records render-target cache allocations (descriptor fields + destroy/depth
+// counts) so lifecycle tests can distinguish reuse from re-creation.
+class CacheRecordingBackend : public test::NullBackend {
+public:
+    struct CreateCall {
+        int w, h;
+        bool floatColor;
+        int samples; // -1 = CreateDepthTarget
+    };
+    std::vector<CreateCall> creates;
+    int depthCreates = 0;
+    int destroys = 0;
+    uint32_t nextId = 1000;
+
+    gfx::RenderTargetHandle CreateRenderTarget(int w, int h, bool floatColor,
+                                               int samples) override {
+        creates.push_back({w, h, floatColor, samples});
+        return {++nextId};
+    }
+    gfx::RenderTargetHandle CreateDepthTarget(int w, int h) override {
+        ++depthCreates;
+        creates.push_back({w, h, false, -1});
+        return {++nextId};
+    }
+    void DestroyRenderTarget(gfx::RenderTargetHandle) override { ++destroys; }
+    gfx::TextureHandle RenderTargetColorTexture(gfx::RenderTargetHandle rt) const override {
+        return {rt.id + 100000u};
     }
 };
 
@@ -558,4 +589,157 @@ TEST(PostGraphTransientPoolAndRebuild) {
     // Rebuild at a new resolution: Destroy releases everything first.
     post.Destroy(backend);
     CHECK_EQ(backend.destroyCount, created);
+}
+
+// RenderTargetCache: Acquire creates once per descriptor, reuses the same
+// handle on repeated calls, keeps a target one grace frame after its last use
+// (so a pass can sample last frame's output) and sweeps it after that.
+TEST(RenderTargetCacheLifecycleAndSweep) {
+    CacheRecordingBackend backend;
+    gfx::RenderTargetCache cache;
+    gfx::RenderTargetDesc desc;
+    desc.width = 320;
+    desc.height = 180;
+    desc.floatColor = true;
+
+    cache.BeginFrame(backend); // frame 1
+    bool recreated = false;
+    const gfx::RenderTargetHandle a = cache.Acquire(backend, 1, desc, &recreated);
+    CHECK(a.Valid());
+    CHECK(recreated);
+    CHECK_EQ(cache.LiveCount(), 1u);
+    CHECK_EQ(backend.creates.size(), 1u);
+    CHECK_EQ(backend.creates[0].w, 320);
+    CHECK_EQ(backend.creates[0].h, 180);
+    CHECK(backend.creates[0].floatColor);
+    CHECK_EQ(backend.creates[0].samples, 0);
+    CHECK(cache.Contains(1));
+    CHECK(cache.ColorTexture(1).Valid());
+
+    // Same descriptor reuses the handle; no new allocation or recreate flag.
+    recreated = true;
+    const gfx::RenderTargetHandle again = cache.Acquire(backend, 1, desc, &recreated);
+    CHECK(!recreated);
+    CHECK_EQ(again.id, a.id);
+    CHECK_EQ(backend.creates.size(), 1u);
+
+    // Frame 2 without acquiring: target survives one grace frame and stays
+    // readable (previous-frame reflection / refraction grab).
+    cache.BeginFrame(backend);
+    CHECK(cache.Contains(1));
+    CHECK_EQ(backend.destroys, 0);
+    CHECK_EQ(cache.Get(1).id, a.id);
+    CHECK(cache.ColorTexture(1).Valid());
+
+    // Frame 3: unused during frame 2 -> swept.
+    cache.BeginFrame(backend);
+    CHECK(!cache.Contains(1));
+    CHECK_EQ(backend.destroys, 1);
+    CHECK_EQ(cache.LiveCount(), 0u);
+}
+
+// A descriptor change (resize / render-scale switch) destroys the old target
+// and creates a fresh one with the new dimensions; depth targets use
+// CreateDepthTarget and expose no colour texture.
+TEST(RenderTargetCacheDescriptorChange) {
+    CacheRecordingBackend backend;
+    gfx::RenderTargetCache cache;
+    gfx::RenderTargetDesc desc;
+    desc.width = 640;
+    desc.height = 360;
+    desc.floatColor = true;
+
+    cache.BeginFrame(backend);
+    const gfx::RenderTargetHandle first = cache.Acquire(backend, 7, desc);
+    CHECK(first.Valid());
+
+    desc.width = 800;
+    desc.height = 450;
+    bool recreated = false;
+    const gfx::RenderTargetHandle second = cache.Acquire(backend, 7, desc, &recreated);
+    CHECK(recreated);
+    CHECK(second.Valid());
+    CHECK(second.id != first.id);
+    CHECK_EQ(backend.creates.size(), 2u);
+    CHECK_EQ(backend.creates[1].w, 800);
+    CHECK_EQ(backend.destroys, 1);
+    CHECK_EQ(cache.LiveCount(), 1u);
+
+    desc.depth = true;
+    const gfx::RenderTargetHandle depth = cache.Acquire(backend, 7, desc);
+    CHECK(depth.Valid());
+    CHECK_EQ(backend.depthCreates, 1);
+    CHECK_EQ(backend.destroys, 2);
+    CHECK(!cache.ColorTexture(7).Valid());
+
+    // Invalid descriptors drop any existing target instead of allocating.
+    desc.width = 0;
+    CHECK(!cache.Acquire(backend, 7, desc).Valid());
+    CHECK(!cache.Contains(7));
+    CHECK_EQ(backend.destroys, 3);
+
+    // DestroyAll releases what remains.
+    CHECK(cache.Acquire(backend, 8, gfx::RenderTargetDesc{64, 64, false, 0, false}).Valid());
+    cache.DestroyAll(backend);
+    CHECK_EQ(cache.LiveCount(), 0u);
+    CHECK_EQ(backend.destroys, 4);
+}
+
+// FrameGraph caches its execution plan across frames; changing an enabled flag
+// invalidates the plan and the next Execute reflects the new pass selection
+// (including returning to the original order when re-enabled).
+TEST(FrameGraphCachedPlanAndToggle) {
+    CountingNullBackend backend;
+    gfx::FrameGraph graph;
+    const gfx::ResourceId r1 = graph.AddResource({64, 64, 0, 1});
+    const gfx::ResourceId r2 = graph.AddResource({64, 64, 0, 1});
+    std::vector<std::string> order;
+
+    auto add = [&](const char* name, std::vector<gfx::ResourceId> reads,
+                   std::vector<gfx::ResourceId> writes) {
+        gfx::FramePass p;
+        p.name = name;
+        p.reads = std::move(reads);
+        p.writes = std::move(writes);
+        const std::string label = name;
+        p.execute = [&order, label](gfx::FrameGraphContext&) { order.push_back(label); };
+        CHECK(graph.AddPass(std::move(p)));
+    };
+    add("A", {}, {r1});
+    add("B", {r1}, {r2});
+    add("C", {r2}, {});
+
+    auto run = [&]() {
+        order.clear();
+        CHECK(graph.Execute(backend));
+        graph.ResetFrame();
+    };
+
+    run();
+    CHECK_EQ(order.size(), 3u);
+    CHECK_EQ(order[0], std::string("A"));
+    CHECK_EQ(order[1], std::string("B"));
+    CHECK_EQ(order[2], std::string("C"));
+    const int allocations = backend.createCount;
+
+    // Second frame reuses the cached plan and the pooled targets.
+    run();
+    CHECK_EQ(order.size(), 3u);
+    CHECK_EQ(order[2], std::string("C"));
+    CHECK_EQ(backend.createCount, allocations);
+
+    // Disable B: plan recomputed, A then C only.
+    graph.SetPassEnabled(1, false);
+    run();
+    CHECK_EQ(order.size(), 2u);
+    CHECK_EQ(order[0], std::string("A"));
+    CHECK_EQ(order[1], std::string("C"));
+
+    // Re-enable B: original dependency order returns.
+    graph.SetPassEnabled(1, true);
+    run();
+    CHECK_EQ(order.size(), 3u);
+    CHECK_EQ(order[0], std::string("A"));
+    CHECK_EQ(order[1], std::string("B"));
+    CHECK_EQ(order[2], std::string("C"));
 }

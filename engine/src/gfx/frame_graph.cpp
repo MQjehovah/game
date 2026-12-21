@@ -24,11 +24,15 @@ bool FrameGraph::AddPass(FramePass pass) {
         if (r >= resources_.size()) return false;
 
     passes_.push_back(std::move(pass));
+    ++version_;
     return true;
 }
 
 void FrameGraph::SetPassEnabled(size_t index, bool enabled) {
-    if (index < passes_.size()) passes_[index].enabled = enabled;
+    if (index >= passes_.size()) return;
+    if (passes_[index].enabled == enabled) return;
+    passes_[index].enabled = enabled;
+    ++version_;
 }
 
 void FrameGraph::SetExternalInput(ResourceId id, RenderTargetHandle rt) {
@@ -48,37 +52,38 @@ RenderTargetHandle FrameGraph::GetResourceTarget(ResourceId id) const {
     return it == liveRTs_.end() ? RenderTargetHandle{} : it->second;
 }
 
-bool FrameGraph::Execute(IRenderBackend& backend) {
+void FrameGraph::RebuildPlan() {
     const size_t n = passes_.size();
-    trace_.clear();
-
     // Disabled passes neither produce nor consume; only enabled ones take part.
     std::vector<size_t> enabled;
     enabled.reserve(n);
     for (size_t i = 0; i < n; ++i)
         if (passes_[i].enabled) enabled.push_back(i);
-    if (enabled.empty()) return true;
+    lastUse_.assign(resources_.size(), -1);
+    order_.clear();
+    planValid_ = true;
+    planVersion_ = version_;
+    if (enabled.empty()) return;
 
     // Map original pass index -> position in the enabled list (Kahn).
     std::unordered_map<size_t, size_t> pos;
     pos.reserve(enabled.size());
     for (size_t p = 0; p < enabled.size(); ++p) pos[enabled[p]] = p;
 
-    // Per-frame accounting + dependency edges, accumulated IN DECLARATION
-    // ORDER. A read of r binds to the version produced by the most recent PRIOR
-    // writer of r (lastWriter as of this pass). A writer declared AFTER this
-    // pass is a later overwrite (ping-pong), not this read's producer, so it
-    // creates no edge: edges always run forward in declaration order, and a
-    // pipeline declared in dataflow order sorts immediately. lastUse[r] is the
-    // last pass (in declaration order) to read or write r and drives release.
+    // Dependency edges, accumulated IN DECLARATION ORDER. A read of r binds to
+    // the version produced by the most recent PRIOR writer of r (lastWriter as
+    // of this pass). A writer declared AFTER this pass is a later overwrite
+    // (ping-pong), not this read's producer, so it creates no edge: edges
+    // always run forward in declaration order, and a pipeline declared in
+    // dataflow order sorts immediately. lastUse_[r] is the last pass (in
+    // declaration order) to read or write r and drives release.
     std::vector<int> lastWriter(resources_.size(), -1);
-    std::vector<int> lastUse(resources_.size(), -1);
     std::vector<size_t> incoming(enabled.size(), 0);
     std::vector<std::vector<size_t>> dependents(enabled.size());
     for (size_t p = 0; p < enabled.size(); ++p) {
         const size_t orig = enabled[p];
         for (ResourceId r : passes_[orig].reads) {
-            lastUse[r] = static_cast<int>(orig);
+            lastUse_[r] = static_cast<int>(orig);
             const int writer = lastWriter[r];
             if (writer < 0) continue; // external / produced after this pass
             const auto it = pos.find(static_cast<size_t>(writer));
@@ -90,30 +95,41 @@ bool FrameGraph::Execute(IRenderBackend& backend) {
         }
         for (ResourceId r : passes_[orig].writes) {
             lastWriter[r] = static_cast<int>(orig);
-            lastUse[r] = static_cast<int>(orig);
+            lastUse_[r] = static_cast<int>(orig);
         }
     }
 
     // Kahn's algorithm, same repeated-scan shape as ModuleRegistry::InitAll
     // (pass counts are small, so no priority queue is needed).
-    std::vector<size_t> order;
-    order.reserve(enabled.size());
+    std::vector<size_t> ordered;
+    ordered.reserve(enabled.size());
     std::vector<bool> done(enabled.size(), false);
-    while (order.size() < enabled.size()) {
+    while (ordered.size() < enabled.size()) {
         bool progressed = false;
         for (size_t p = 0; p < enabled.size(); ++p) {
             if (done[p] || incoming[p] != 0) continue;
             done[p] = true;
-            order.push_back(p);
+            ordered.push_back(p);
             progressed = true;
             for (size_t d : dependents[p]) incoming[d] -= 1;
         }
-        if (!progressed) return false; // cycle (unreachable with forward edges)
+        if (!progressed) { // cycle (unreachable with forward edges)
+            planValid_ = false;
+            return;
+        }
     }
+    order_.reserve(ordered.size());
+    for (size_t p : ordered) order_.push_back(enabled[p]);
+}
 
-    // Run the passes in dependency order.
-    for (size_t p : order) {
-        const size_t orig = enabled[p];
+bool FrameGraph::Execute(IRenderBackend& backend) {
+    trace_.clear();
+    if (planVersion_ != version_) RebuildPlan();
+    if (!planValid_) return false;
+    if (order_.empty()) return true;
+
+    // Run the passes in cached dependency order.
+    for (size_t orig : order_) {
         FramePass& pass = passes_[orig];
 
         // Allocate outputs first so a pass can also read its own write.
@@ -161,7 +177,7 @@ bool FrameGraph::Execute(IRenderBackend& backend) {
         // pool immediately (reused by a later pass with the same descriptor) -
         // unless exported, where the caller keeps sampling it until ResetFrame.
         for (ResourceId r : pass.writes) {
-            if (lastUse[r] != static_cast<int>(orig)) continue;
+            if (lastUse_[r] != static_cast<int>(orig)) continue;
             if (r < exported_.size() && exported_[r]) continue;
             const auto it = liveRTs_.find(r);
             if (it == liveRTs_.end()) continue;
@@ -169,7 +185,7 @@ bool FrameGraph::Execute(IRenderBackend& backend) {
             liveRTs_.erase(it);
         }
         for (ResourceId r : pass.reads) {
-            if (lastUse[r] != static_cast<int>(orig)) continue;
+            if (lastUse_[r] != static_cast<int>(orig)) continue;
             if (r < exported_.size() && exported_[r]) continue;
             const auto it = liveRTs_.find(r);
             if (it == liveRTs_.end()) continue;

@@ -177,6 +177,10 @@ private:
                                      const FrameGraphResourceDesc& desc);
     void ReleaseTarget(IRenderBackend& backend, ResourceId resource,
                        RenderTargetHandle target);
+    // Recomputes the cached execution plan (topological order + per-resource
+    // last use) after the pass set or any enabled flag changes. The plan is
+    // reused across frames: only transient allocations/state change per frame.
+    void RebuildPlan();
 
     std::vector<FrameGraphResourceDesc> resources_;
     std::vector<FramePass> passes_;
@@ -185,6 +189,13 @@ private:
     std::unordered_map<ResourceId, RenderTargetHandle> liveRTs_;
     std::vector<FrameGraphPassTrace> trace_;
     std::unordered_map<PoolKey, std::vector<RenderTargetHandle>, PoolKeyHash> pool_;
+
+    // Cached execution plan (invalidated by AddPass / SetPassEnabled).
+    uint64_t version_ = 1;
+    uint64_t planVersion_ = 0;
+    bool planValid_ = true;
+    std::vector<size_t> order_;   // enabled passes in dependency order (orig idx)
+    std::vector<int> lastUse_;    // last pass index touching each resource
 };
 
 } // namespace neon::gfx
