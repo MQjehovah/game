@@ -32,9 +32,22 @@ function LC.flow.register(nodeType, handler)
   LC.flow.types[nodeType] = handler
 end
 
+-- Cache the per-entry accumulator key once: tick() previously built
+-- "timer:<node>:<interval>" strings on every frame for every timer entry.
+local function entryAccKey(e)
+  if e._accKey == nil then
+    if e.type == "timer" then
+      e._accKey = "timer:" .. tostring(e.node) .. ":" .. tostring(e.interval)
+    elseif e.type == "tick" then
+      e._accKey = "tick:" .. tostring(e.node)
+    end
+  end
+  return e._accKey
+end
+
 -- è¯»å›¾å¹¶å®žä¾‹åŒ–ï¼ˆåŒä¸€æ–‡ä»¶å¯å¤šå®žä¾‹ï¼›name ç›¸åŒåˆ™è·³è¿‡ï¼‰
 function LC.flow.load(path, key)
-  -- key: ¶¶Â·ÊµÀý±êÊ¶£¨Í¬Ò»¶¨Òå¶àÊµÀý¸÷×Ô¶ÀÁ¢±äÁ¿£©
+  -- key: ï¿½ï¿½Â·Êµï¿½ï¿½ï¿½ï¿½Ê¶ï¿½ï¿½Í¬Ò»ï¿½ï¿½ï¿½ï¿½ï¿½Êµï¿½ï¿½ï¿½ï¿½ï¿½Ô¶ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½
   local text = ReadText(path)
   if not text or text == "" then
     print(string.format("flow: %s not found", path))
@@ -47,7 +60,7 @@ function LC.flow.load(path, key)
   local g = {
     def = def,
     name = def.name or path,
-    key = key or (def.name or path),  -- ¶¶Â·ÊµÀý¼ü£¨load/setvar/call °´´Ë¶¨Î»£©
+    key = key or (def.name or path),  -- ï¿½ï¿½Â·Êµï¿½ï¿½ï¿½ï¿½ï¿½ï¿½load/setvar/call ï¿½ï¿½ï¿½Ë¶ï¿½Î»ï¿½ï¿½
     path = path,   -- çƒ­é‡è½½ç”¨ï¼ˆLC.flow.reload æŒ‰å®ƒé‡è¯»æ–‡ä»¶ï¼‰
     vars = {},
     acc = {},      -- å…¥å£ç´¯ç§¯å™¨ï¼ˆtimer/tickï¼‰
@@ -58,10 +71,10 @@ function LC.flow.load(path, key)
   end
   for k, v in pairs(def.vars or {}) do g.vars[k] = v end
   for _, e in ipairs(def.entry or {}) do
-    if e.type == "timer" then g.acc["timer:" .. tostring(e.node) .. ":" .. tostring(e.interval)] = 0 end
-    if e.type == "tick" then g.acc["tick:" .. tostring(e.node)] = 0 end
+    local accKey = entryAccKey(e)
+    if accKey ~= nil then g.acc[accKey] = 0 end
   end
-  -- Í¬ key µÄÊµÀýÒÑ´æÔÚÔò²»ÖØ¸´¼ÓÔØ£¨·µ»ØÏÖÓÐÊµÀý£©
+  -- Í¬ key ï¿½ï¿½Êµï¿½ï¿½ï¿½Ñ´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ø¸ï¿½ï¿½ï¿½ï¿½Ø£ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Êµï¿½ï¿½ï¿½ï¿½
   for _, ex in ipairs(LC.flow.graphs) do
     if ex.key == g.key then return ex end
   end
@@ -88,10 +101,8 @@ function LC.flow.reload(name)
       for _, n in ipairs(def.nodes or {}) do g.nodeById[n.id] = n end
       -- æ–°æ–‡ä»¶é‡Œæ–°å¢žçš„ timer/tick ç´¯ç§¯å™¨è¡¥é›¶ï¼ˆæ—§çš„ä¿ç•™ï¼Œåˆ æŽ‰çš„ç•™æ®‹å€¼æ— å®³ï¼‰
       for _, e in ipairs(def.entry or {}) do
-        if e.type == "timer" then
-          local k = "timer:" .. tostring(e.node) .. ":" .. tostring(e.interval)
-          g.acc[k] = g.acc[k] or 0
-        end
+        local k = entryAccKey(e)
+        if k ~= nil then g.acc[k] = g.acc[k] or 0 end
       end
       return true
     end
@@ -160,7 +171,7 @@ function LC.flow.tick(dt)
     for _, e in ipairs(g.def.entry or {}) do
       local gated = e.gate and not g.vars[e.gate]
       if e.type == "timer" and not gated then
-        local key = "timer:" .. tostring(e.node) .. ":" .. tostring(e.interval)
+        local key = entryAccKey(e)
         g.acc[key] = (g.acc[key] or 0) + dt
         if g.acc[key] >= (e.interval or 1) then
           g.acc[key] = 0
@@ -196,7 +207,7 @@ LC.flow.register("flow/addvar", function(node, g)
 end)
 
 -- ---------------------------------------------------------------------------
--- È«¾ÖÇÅ£¨¹© C++ ²à IScriptHost Ö±½Ó Call/GetGlobal£»Lua ÄÚÇëÓÃ LC.flow.*£©
+-- È«ï¿½ï¿½ï¿½Å£ï¿½ï¿½ï¿½ C++ ï¿½ï¿½ IScriptHost Ö±ï¿½ï¿½ Call/GetGlobalï¿½ï¿½Lua ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ LC.flow.*ï¿½ï¿½
 -- ---------------------------------------------------------------------------
 function FLOW_RELOAD(name) return LC.flow.reload(name) end
 

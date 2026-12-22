@@ -149,6 +149,18 @@ end
 -- (wheel centres +-1.26 m from the centreline, axles at +-2.92 m).
 local WHEEL_TRACK = 2.52
 local WHEELBASE = 5.84
+-- Reused scratch tables for the per-frame tire physics loop: the Jolt
+-- bindings read these synchronously, so reusing them removes ~20 Lua table
+-- allocations per frame during driving.
+local PHYS_POINT = { x = 0, y = 0, z = 0 }
+local PHYS_IMPULSE = { x = 0, y = 0, z = 0 }
+local PHYS_TORQUE = { x = 0, y = 0, z = 0 }
+local PHYS_APPLY = { x = 0, y = 0, z = 0 }
+local WHEEL_V = { 0, 0, 0, 0 }
+local WHEEL_SLIP_SPD = { 0, 0, 0, 0 }
+local WHEEL_LAT_SPD = { 0, 0, 0, 0 }
+local WHEEL_LOAD = { 0, 0, 0, 0 }
+local WHEEL_SURF = {}
 local WHEELS = {
   { lx = -1.26, lz =  2.92, front = true },   -- front left
   { lx =  1.26, lz =  2.92, front = true },   -- front right
@@ -660,12 +672,16 @@ local RIB_LONG = { 0.34, 0.28, 0.22, 0.16 }
 local RIB_LAT = { 0.14, 0.22, 0.30, 0.34 }
 local RIB_CONDUCT = 0.6
 
-function tireRibStep(ribs, speed, slipLong, slipLat, load, dt, ambient)
+local RIB_HEATED = { 0, 0, 0, 0 }
+local RIB_COND = { 0, 0, 0, 0 }
+local RIB_OUT = { 0, 0, 0, 0 }
+
+function tireRibStep(ribs, speed, slipLong, slipLat, load, dt, ambient, reuse)
   local amb = ambient or 22
   local v = math.abs(speed or 0)
   local n = math.max(0, load or 0)
   local step = dt or 0.016
-  local heated = {}
+  local heated = reuse and RIB_HEATED or {}
   for k = 1, 4 do
     local t = (ribs and ribs[k]) or amb
     local power = math.min(8000,
@@ -674,14 +690,14 @@ function tireRibStep(ribs, speed, slipLong, slipLat, load, dt, ambient)
     heated[k] = t + power * 0.008 * step
   end
   -- Explicit lateral heat conduction between neighbouring ribs.
-  local cond = {}
+  local cond = reuse and RIB_COND or {}
   for k = 1, 4 do
     local left = heated[k - 1] or heated[k]
     local right = heated[k + 1] or heated[k]
     cond[k] = heated[k] + RIB_CONDUCT * (left + right - 2 * heated[k]) * step
   end
   local cool = (0.15 + 0.02 * v) * step
-  local out = {}
+  local out = reuse and RIB_OUT or {}
   for k = 1, 4 do
     local t = cond[k] - (cond[k] - amb) * cool
     if t < amb then t = amb end
@@ -1003,7 +1019,8 @@ function updateRvPhysics(dt)
   end
   rv.tirePressureCold = rv.tirePressureCold or { 2.4, 2.4, 2.4, 2.4 }
   rv.tirePressure = rv.tirePressure or { 2.4, 2.4, 2.4, 2.4 }
-  local wheelV, wheelSlipSpd, wheelLatSpd, wheelLoad, wheelSurf = {}, {}, {}, {}, {}
+  local wheelV, wheelSlipSpd, wheelLatSpd, wheelLoad, wheelSurf =
+    WHEEL_V, WHEEL_SLIP_SPD, WHEEL_LAT_SPD, WHEEL_LOAD, WHEEL_SURF
   local heatPower, slipSum, slipSpeedSum, slipCount = 0, 0, 0, 0
   local muLast, surfLast = 0.9, "grass"
   rv.absActive, rv.tcActive = false, false
@@ -1025,8 +1042,9 @@ function updateRvPhysics(dt)
       local bp = PhysicsGetPosition(wb.body)
       local bv = PhysicsGetVelocity(wb.body)
       wx, wy, wz = bp.x, bp.y, bp.z
+      PHYS_POINT.x, PHYS_POINT.y, PHYS_POINT.z = wx, wy, wz
       vp = PhysicsGetPointVelocity and
-           PhysicsGetPointVelocity(wb.body, { x = wx, y = wy, z = wz }) or bv
+           PhysicsGetPointVelocity(wb.body, PHYS_POINT) or bv
       ground = driveGroundAt(wx, wz)
       -- Target the contact height (centre = radius): the tire then presses on
       -- the ground so friction can produce/absorb the wheel spin.
@@ -1036,8 +1054,8 @@ function updateRvPhysics(dt)
       local force = SUSP_K * compression - SUSP_C * vy
       if force > WHEEL_BODY_MAX_F then force = WHEEL_BODY_MAX_F end
       if force < -WHEEL_BODY_MAX_F then force = -WHEEL_BODY_MAX_F end
-      PhysicsApplyImpulse(wb.body, { x = 0, y = force * step, z = 0 },
-                          { x = wx, y = wy, z = wz })
+      PHYS_IMPULSE.x, PHYS_IMPULSE.y, PHYS_IMPULSE.z = 0, force * step, 0
+      PhysicsApplyImpulse(wb.body, PHYS_IMPULSE, PHYS_POINT)
       nForce = math.max(0, SUSP_K * compression)
       local surfName, surfDef = surfaceInfo(wx, wz)
       mu = surfDef.mu * tireMuScale(rv.tireTemps[i], rv.tireWear[i]) *
@@ -1059,14 +1077,15 @@ function updateRvPhysics(dt)
       wx, wy, wz = p.x + ox, p.y + y2, p.z + oz
       ground = driveGroundAt(wx, wz)
       local compression = ground + SUSP_REST - (wy - SUSP_R)
+      PHYS_POINT.x, PHYS_POINT.y, PHYS_POINT.z = wx, wy, wz
       vp = PhysicsGetPointVelocity and
-           PhysicsGetPointVelocity(rvBody, { x = wx, y = wy, z = wz }) or nil
+           PhysicsGetPointVelocity(rvBody, PHYS_POINT) or nil
       local vy = vp and vp.y or 0
       local force = SUSP_K * compression - SUSP_C * vy
       if force > SUSP_MAX_F then force = SUSP_MAX_F end
       if force < -SUSP_MAX_F then force = -SUSP_MAX_F end
-      PhysicsApplyImpulse(rvBody, { x = 0, y = force * step, z = 0 },
-                          { x = wx, y = wy, z = wz })
+      PHYS_IMPULSE.x, PHYS_IMPULSE.y, PHYS_IMPULSE.z = 0, force * step, 0
+      PhysicsApplyImpulse(rvBody, PHYS_IMPULSE, PHYS_POINT)
       nForce = math.max(0, SUSP_K * compression)
       local surfName, surfDef = surfaceInfo(wx, wz)
       mu = surfDef.mu * tireMuScale(rv.tireTemps[i], rv.tireWear[i]) *
@@ -1080,7 +1099,8 @@ function updateRvPhysics(dt)
     end
 
     local targetBody = useBodies and rv.wheelBodies[i].body or rvBody
-    local point = { x = wx, y = wy, z = wz }
+    PHYS_POINT.x, PHYS_POINT.y, PHYS_POINT.z = wx, wy, wz
+    local point = PHYS_POINT
     local wyaw = rv.yaw + steer
     local lrx, lrz = -math.cos(wyaw), math.sin(wyaw)
     local latV = vp and (vp.x * lrx + vp.z * lrz) or
@@ -1120,24 +1140,26 @@ function updateRvPhysics(dt)
           end
         end
         if torque ~= 0 then
-          PhysicsAddAngularImpulse(wb.body,
-            { x = axleX * torque * step, y = axleY * torque * step,
-              z = axleZ * torque * step })
+          PHYS_TORQUE.x, PHYS_TORQUE.y, PHYS_TORQUE.z =
+            axleX * torque * step, axleY * torque * step, axleZ * torque * step
+          PhysicsAddAngularImpulse(wb.body, PHYS_TORQUE)
         end
       end
       if math.abs(omega) > WHEEL_MAX_OMEGA then
         local excess = omega - (omega > 0 and WHEEL_MAX_OMEGA or -WHEEL_MAX_OMEGA)
         if PhysicsAddAngularImpulse ~= nil then
-          PhysicsAddAngularImpulse(wb.body,
-            { x = -axleX * excess * 6.0, y = -axleY * excess * 6.0,
-              z = -axleZ * excess * 6.0 })
+          PHYS_TORQUE.x, PHYS_TORQUE.y, PHYS_TORQUE.z =
+            -axleX * excess * 6.0, -axleY * excess * 6.0, -axleZ * excess * 6.0
+          PhysicsAddAngularImpulse(wb.body, PHYS_TORQUE)
         end
       end
       slip = wheelSlipRatio(omega, vLong, SUSP_R)
       -- Tire force at the contact patch: the offset from the wheel centre
       -- turns the same impulse into the counter-torque on the wheel.
-      applyPoint = { x = wx - upX * SUSP_R, y = wy - upY * SUSP_R,
-                     z = wz - upZ * SUSP_R }
+      PHYS_APPLY.x = wx - upX * SUSP_R
+      PHYS_APPLY.y = wy - upY * SUSP_R
+      PHYS_APPLY.z = wz - upZ * SUSP_R
+      applyPoint = PHYS_APPLY
     else
       slip = (targetSpeed - vLong) /
              math.max(2.0, math.abs(targetSpeed))
@@ -1179,10 +1201,10 @@ function updateRvPhysics(dt)
     local impL = fx * step
     local impLat = fy * step
     if math.abs(impL) > 0.001 or math.abs(impLat) > 0.001 then
-      PhysicsApplyImpulse(targetBody, {
-        x = fwdX * impL + lrx * impLat, y = 0,
-        z = fwdZ * impL + lrz * impLat,
-      }, applyPoint)
+      PHYS_IMPULSE.x = fwdX * impL + lrx * impLat
+      PHYS_IMPULSE.y = 0
+      PHYS_IMPULSE.z = fwdZ * impL + lrz * impLat
+      PhysicsApplyImpulse(targetBody, PHYS_IMPULSE, applyPoint)
     end
     muLast = muEff or mu
 
@@ -1207,7 +1229,7 @@ function updateRvPhysics(dt)
                                wheelSlipSpd[i] or 0,
                                wheelLatSpd[i] or 0,
                                wheelLoad[i] or 0, step,
-                               (tireAmbientC and tireAmbientC()) or 22)
+                               (tireAmbientC and tireAmbientC()) or 22, true)
       local tempSumI = 0
       local wearSumI = 0
       for k = 1, 4 do

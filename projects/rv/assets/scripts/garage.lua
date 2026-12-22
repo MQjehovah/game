@@ -1794,7 +1794,11 @@ function on_update(ent, dt)
   if recoilT > 0 then recoilT = recoilT - dt end
   if fireT > 0 then fireT = fireT - dt end
   updateGrenades(dt)
-  LC.flow.setvar("turret_combat", "turret_active", hasModule("turret") and 1 or 0)
+  local turretOn = hasModule("turret") and 1 or 0
+  if turretFlowState ~= turretOn then
+    turretFlowState = turretOn
+    LC.flow.setvar("turret_combat", "turret_active", turretOn)
+  end
   LC.flow.tick(dt)
   updateSurvival(dt)
   if updatePower ~= nil then updatePower(dt) end

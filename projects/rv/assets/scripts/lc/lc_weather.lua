@@ -233,6 +233,39 @@ function fogWispRate()
   return 0
 end
 
+-- Reused particle parameter tables for the per-frame weather emission loops:
+-- avoids allocating 5 small tables per rain drop / fog wisp / firefly.
+local RAIN_POS = { x = 0, y = 0, z = 0 }
+local RAIN_EMIT = {
+  pos = RAIN_POS, count = 1, speedMin = 0, speedMax = 0,
+  vel = { x = -0.6, y = -11, z = 0.2 },
+  lifeMin = 0.28, lifeMax = 0.42,
+  sizeStart = 0.035, sizeEnd = 0.02,
+  color = { r = 0.62, g = 0.74, b = 0.88, a = 0.55 },
+  colorEnd = { r = 0.62, g = 0.74, b = 0.88, a = 0.0 },
+  additive = false, gravity = 0,
+}
+local FOG_POS = { x = 0, y = 0, z = 0 }
+local FOG_EMIT = {
+  pos = FOG_POS, count = 1, speedMin = 0, speedMax = 0,
+  vel = { x = 0.25, y = 0.06, z = 0.15 },
+  lifeMin = 3.5, lifeMax = 7.0,
+  sizeStart = 2.0, sizeEnd = 4.5,
+  color = { r = 0.76, g = 0.79, b = 0.84, a = 0.07 },
+  colorEnd = { r = 0.76, g = 0.79, b = 0.84, a = 0.0 },
+  additive = false, gravity = 0,
+}
+local FIREFLY_POS = { x = 0, y = 0, z = 0 }
+local FIREFLY_EMIT = {
+  pos = FIREFLY_POS, count = 1, speedMin = 0.05, speedMax = 0.25,
+  vel = { x = 0.1, y = 0.05, z = 0.08 },
+  lifeMin = 2.0, lifeMax = 4.0,
+  sizeStart = 0.045, sizeEnd = 0.012,
+  color = { r = 0.85, g = 0.95, b = 0.45, a = 0.75 },
+  colorEnd = { r = 0.75, g = 0.85, b = 0.38, a = 0.0 },
+  additive = true, gravity = 0,
+}
+
 function updateWeather(dt)
   weatherT = weatherT + dt * SURVIVAL.timeScale
   if rainbowT ~= nil and rainbowT > 0 then
@@ -270,17 +303,10 @@ function updateWeather(dt)
         rainAcc = rainAcc - 1
         local a = math.random() * math.pi * 2
         local r = 2 + math.random() * rad
-        EmitParticles({
-          pos = { x = cx + math.sin(a) * r, y = cy + math.random() * 2.5,
-                  z = cz + math.cos(a) * r },
-          count = 1, speedMin = 0, speedMax = 0,
-          vel = { x = -0.6, y = -11, z = 0.2 },
-          lifeMin = 0.28, lifeMax = 0.42,
-          sizeStart = 0.035, sizeEnd = 0.02,
-          color = { r = 0.62, g = 0.74, b = 0.88, a = 0.55 },
-          colorEnd = { r = 0.62, g = 0.74, b = 0.88, a = 0.0 },
-          additive = false, gravity = 0,
-        })
+        RAIN_POS.x = cx + math.sin(a) * r
+        RAIN_POS.y = cy + math.random() * 2.5
+        RAIN_POS.z = cz + math.cos(a) * r
+        EmitParticles(RAIN_EMIT)
       end
     end
   end
@@ -301,17 +327,10 @@ function updateWeather(dt)
         fogAcc = fogAcc - 1
         local a = math.random() * math.pi * 2
         local r = 4 + math.random() * 16
-        EmitParticles({
-          pos = { x = fx + math.sin(a) * r, y = fy + 0.2 + math.random() * 1.5,
-                  z = fz + math.cos(a) * r },
-          count = 1, speedMin = 0, speedMax = 0,
-          vel = { x = 0.25, y = 0.06, z = 0.15 },
-          lifeMin = 3.5, lifeMax = 7.0,
-          sizeStart = 2.0, sizeEnd = 4.5,
-          color = { r = 0.76, g = 0.79, b = 0.84, a = 0.07 },
-          colorEnd = { r = 0.76, g = 0.79, b = 0.84, a = 0.0 },
-          additive = false, gravity = 0,
-        })
+        FOG_POS.x = fx + math.sin(a) * r
+        FOG_POS.y = fy + 0.2 + math.random() * 1.5
+        FOG_POS.z = fz + math.cos(a) * r
+        EmitParticles(FOG_EMIT)
       end
     end
   end
@@ -331,17 +350,10 @@ function updateWeather(dt)
         ffAcc = ffAcc - 1
         local a = math.random() * math.pi * 2
         local r = 3 + math.random() * 10
-        EmitParticles({
-          pos = { x = fx + math.sin(a) * r, y = fy + 0.3 + math.random() * 1.2,
-                  z = fz + math.cos(a) * r },
-          count = 1, speedMin = 0.05, speedMax = 0.25,
-          vel = { x = 0.1, y = 0.05, z = 0.08 },
-          lifeMin = 2.0, lifeMax = 4.0,
-          sizeStart = 0.045, sizeEnd = 0.012,
-          color = { r = 0.85, g = 0.95, b = 0.45, a = 0.75 },
-          colorEnd = { r = 0.75, g = 0.85, b = 0.38, a = 0.0 },
-          additive = true, gravity = 0,
-        })
+        FIREFLY_POS.x = fx + math.sin(a) * r
+        FIREFLY_POS.y = fy + 0.3 + math.random() * 1.2
+        FIREFLY_POS.z = fz + math.cos(a) * r
+        EmitParticles(FIREFLY_EMIT)
       end
     end
   end

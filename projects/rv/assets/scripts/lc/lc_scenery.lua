@@ -22,6 +22,13 @@ end
 
 local roadPaths = {}
 
+-- RV script performance: wildlife meshes/audio are cosmetic, so transform
+-- updates run at 30 Hz (accumulating dt so motion speed is unchanged) and
+-- ground height is re-sampled at 4 Hz instead of 22+ terrainHeight() calls
+-- per frame. Visibility calls are cached and only issued on state changes.
+local WILDLIFE_STEP = 1.0 / 30.0
+local GROUND_CACHE_STEP = 0.25
+
 function distToRoadSq(x, z)
   local best = 1e18
   for _, s in ipairs(roadPaths) do
@@ -1579,9 +1586,14 @@ function wildlifeAnchorStep()
   return true
 end
 
+local birdsShown = nil
+local birdsMoveAcc = 0
+
 function spawnBirds()
   for _, b in ipairs(birds) do Despawn(b.ent) end
   birds = {}
+  birdsShown = nil
+  birdsMoveAcc = 0
   for i = 1, 7 do
     local e = SpawnPrefab("rv_bird", { x = 0, y = -60, z = 0 })
     if e ~= nil then
@@ -1602,23 +1614,29 @@ end
 function updateBirds(dt)
   if #birds == 0 then return end
   local active = birdsActive()
+  if active ~= birdsShown then
+    birdsShown = active
+    for _, b in ipairs(birds) do SetVisible(b.ent, active) end
+  end
+  if not active then return end
+  birdsMoveAcc = birdsMoveAcc + (dt or 0)
+  if birdsMoveAcc < WILDLIFE_STEP then return end
+  local step = birdsMoveAcc
+  birdsMoveAcc = 0
   local ax, az = (wildlifeAnchor and wildlifeAnchor.x) or rv.x,
                  (wildlifeAnchor and wildlifeAnchor.z) or rv.z
   local gy = (terrainHeight and terrainHeight(ax, az)) or (rv.groundY or 0)
-  birdsT = (birdsT or 0) + dt
+  birdsT = (birdsT or 0) + step
   for _, b in ipairs(birds) do
-    SetVisible(b.ent, active)
-    if active then
-      b.angle = b.angle + b.speed * dt
-      local x = ax + math.cos(b.angle) * b.radius
-      local z = az + math.sin(b.angle) * b.radius
-      local y = gy + b.height +
-                math.sin(b.angle * 3 + b.phase) * 0.5
-      SetPosition(b.ent, { x = x, y = y, z = z })
-      SetRotationY(b.ent, -b.angle)
-      local flap = 0.35 + 0.65 * math.abs(math.sin(birdsT * b.flap + b.phase))
-      SetScale(b.ent, 0.75, 0.75 * (0.90 + 0.10 * flap), 0.75)
-    end
+    b.angle = b.angle + b.speed * step
+    local x = ax + math.cos(b.angle) * b.radius
+    local z = az + math.sin(b.angle) * b.radius
+    local y = gy + b.height +
+              math.sin(b.angle * 3 + b.phase) * 0.5
+    SetPosition(b.ent, { x = x, y = y, z = z })
+    SetRotationY(b.ent, -b.angle)
+    local flap = 0.35 + 0.65 * math.abs(math.sin(birdsT * b.flap + b.phase))
+    SetScale(b.ent, 0.75, 0.75 * (0.90 + 0.10 * flap), 0.75)
   end
 end
 
@@ -1648,9 +1666,14 @@ function rabbitsActive()
   return not (isNight ~= nil and isNight())
 end
 
+local rabbitsShown = nil
+local rabbitsMoveAcc = 0
+
 function spawnRabbits()
   for _, r in ipairs(rabbits) do Despawn(r.ent) end
   rabbits = {}
+  rabbitsShown = nil
+  rabbitsMoveAcc = 0
   for i = 1, 5 do
     local e = SpawnPrefab("rv_rabbit", { x = 0, y = -60, z = 0 })
     if e ~= nil then
@@ -1751,10 +1774,19 @@ end
 function updateRabbits(dt)
   if #rabbits == 0 then return end
   local active = rabbitsActive()
-  rabbitsT = (rabbitsT or 0) + dt
+  if active ~= rabbitsShown then
+    rabbitsShown = active
+    for _, r in ipairs(rabbits) do SetVisible(r.ent, active) end
+  end
+  if not active then return end
+  rabbitsMoveAcc = rabbitsMoveAcc + (dt or 0)
+  if rabbitsMoveAcc < WILDLIFE_STEP then return end
+  local step = rabbitsMoveAcc
+  rabbitsMoveAcc = 0
+  rabbitsT = (rabbitsT or 0) + step
   -- 猎杀后慢慢补回种群（最多 5 只）
   if #rabbits < 5 then
-    rabbitRespawnT = (rabbitRespawnT or 12) - dt
+    rabbitRespawnT = (rabbitRespawnT or 12) - step
     if rabbitRespawnT <= 0 then
       rabbitRespawnT = 12
       local e = SpawnPrefab("rv_rabbit", { x = 0, y = -60, z = 0 })
@@ -1771,18 +1803,19 @@ function updateRabbits(dt)
     end
   end
   for _, r in ipairs(rabbits) do
-    SetVisible(r.ent, active)
-    if active then
-      r.angle = r.angle + r.speed * dt
-      local ax = (wildlifeAnchor and wildlifeAnchor.x) or rv.x
-      local az = (wildlifeAnchor and wildlifeAnchor.z) or rv.z
-      local x = ax + math.cos(r.angle) * r.radius
-      local z = az + math.sin(r.angle) * r.radius
-      local gy = (terrainHeight and terrainHeight(x, z)) or 0
-      local hop = math.abs(math.sin(rabbitsT * 5 + r.phase)) * 0.16
-      SetPosition(r.ent, { x = x, y = gy + hop, z = z })
-      SetRotationY(r.ent, -r.angle)
+    r.angle = r.angle + r.speed * step
+    local ax = (wildlifeAnchor and wildlifeAnchor.x) or rv.x
+    local az = (wildlifeAnchor and wildlifeAnchor.z) or rv.z
+    local x = ax + math.cos(r.angle) * r.radius
+    local z = az + math.sin(r.angle) * r.radius
+    r.groundT = (r.groundT or 0) - step
+    if r.groundT <= 0 then
+      r.groundT = GROUND_CACHE_STEP
+      r.groundY = (terrainHeight and terrainHeight(x, z)) or 0
     end
+    local hop = math.abs(math.sin(rabbitsT * 5 + r.phase)) * 0.16
+    SetPosition(r.ent, { x = x, y = (r.groundY or 0) + hop, z = z })
+    SetRotationY(r.ent, -r.angle)
   end
 end
 
@@ -1791,9 +1824,14 @@ function deerActive()
   return not (isNight ~= nil and isNight())
 end
 
+local deerShown = nil
+local deerMoveAcc = 0
+
 function spawnAmbientDeer()
   for _, d in ipairs(ambientDeer) do Despawn(d.ent) end
   ambientDeer = {}
+  deerShown = nil
+  deerMoveAcc = 0
   local nd = (nodeById ~= nil) and nodeById("farm") or nil
   if nd == nil then return end
   for i = 1, 2 do
@@ -1816,22 +1854,43 @@ end
 function updateAmbientDeer(dt)
   if #ambientDeer == 0 then return end
   local active = deerActive()
-  ambientDeerT = (ambientDeerT or 0) + (dt or 0)
+  if active ~= deerShown then
+    deerShown = active
+    for _, d in ipairs(ambientDeer) do
+      if (d.fleeT or 0) <= 0 then
+        d.shown = active
+        SetVisible(d.ent, active)
+      end
+    end
+  end
+  deerMoveAcc = deerMoveAcc + (dt or 0)
+  if deerMoveAcc < WILDLIFE_STEP then return end
+  local step = deerMoveAcc
+  deerMoveAcc = 0
+  ambientDeerT = (ambientDeerT or 0) + step
   for _, d in ipairs(ambientDeer) do
     if (d.fleeT or 0) > 0 then
-      d.fleeT = math.max(0, d.fleeT - (dt or 0))
-      SetVisible(d.ent, false)
-    else
-      SetVisible(d.ent, active)
-      if active then
-        d.angle = d.angle + d.speed * dt
-        local x = d.ax + math.cos(d.angle) * d.radius
-        local z = d.az + math.sin(d.angle) * d.radius
-        local gy = (terrainHeight and terrainHeight(x, z)) or 0
-        local bob = math.abs(math.sin(ambientDeerT * 2.2 + d.phase)) * 0.06
-        SetPosition(d.ent, { x = x, y = gy + bob, z = z })
-        SetRotationY(d.ent, -d.angle)
+      d.fleeT = math.max(0, d.fleeT - step)
+      if d.shown ~= false then
+        d.shown = false
+        SetVisible(d.ent, false)
       end
+    elseif active then
+      if d.shown ~= true then
+        d.shown = true
+        SetVisible(d.ent, true)
+      end
+      d.angle = d.angle + d.speed * step
+      local x = d.ax + math.cos(d.angle) * d.radius
+      local z = d.az + math.sin(d.angle) * d.radius
+      d.groundT = (d.groundT or 0) - step
+      if d.groundT <= 0 then
+        d.groundT = GROUND_CACHE_STEP
+        d.groundY = (terrainHeight and terrainHeight(x, z)) or 0
+      end
+      local bob = math.abs(math.sin(ambientDeerT * 2.2 + d.phase)) * 0.06
+      SetPosition(d.ent, { x = x, y = (d.groundY or 0) + bob, z = z })
+      SetRotationY(d.ent, -d.angle)
     end
   end
 end
@@ -1841,9 +1900,14 @@ function ducksActive()
   return not (isNight ~= nil and isNight())
 end
 
+local ducksShown = nil
+local ducksMoveAcc = 0
+
 function spawnPondDucks()
   for _, d in ipairs(pondDucks or {}) do Despawn(d.ent) end
   pondDucks = {}
+  ducksShown = nil
+  ducksMoveAcc = 0
   local p = ponds and ponds[1] or nil
   if p == nil then return end
   for i = 1, 3 do
@@ -1864,22 +1928,43 @@ end
 function updatePondDucks(dt)
   if #(pondDucks or {}) == 0 then return end
   local active = ducksActive()
-  pondDucksT = (pondDucksT or 0) + (dt or 0)
+  if active ~= ducksShown then
+    ducksShown = active
+    for _, d in ipairs(pondDucks) do
+      if (d.fleeT or 0) <= 0 then
+        d.shown = active
+        SetVisible(d.ent, active)
+      end
+    end
+  end
+  ducksMoveAcc = ducksMoveAcc + (dt or 0)
+  if ducksMoveAcc < WILDLIFE_STEP then return end
+  local step = ducksMoveAcc
+  ducksMoveAcc = 0
+  pondDucksT = (pondDucksT or 0) + step
   for _, d in ipairs(pondDucks) do
     if (d.fleeT or 0) > 0 then
-      d.fleeT = math.max(0, d.fleeT - (dt or 0))
-      SetVisible(d.ent, false)
-    else
-      SetVisible(d.ent, active)
-      if active then
-        d.angle = d.angle + d.speed * dt
-        local x = d.cx + math.cos(d.angle) * d.radius
-        local z = d.cz + math.sin(d.angle) * d.radius
-        local gy = (terrainHeight and terrainHeight(x, z)) or 0
-        local bob = math.sin(pondDucksT * 1.8 + d.phase) * 0.03
-        SetPosition(d.ent, { x = x, y = gy + 0.02 + bob, z = z })
-        SetRotationY(d.ent, -d.angle)
+      d.fleeT = math.max(0, d.fleeT - step)
+      if d.shown ~= false then
+        d.shown = false
+        SetVisible(d.ent, false)
       end
+    elseif active then
+      if d.shown ~= true then
+        d.shown = true
+        SetVisible(d.ent, true)
+      end
+      d.angle = d.angle + d.speed * step
+      local x = d.cx + math.cos(d.angle) * d.radius
+      local z = d.cz + math.sin(d.angle) * d.radius
+      d.groundT = (d.groundT or 0) - step
+      if d.groundT <= 0 then
+        d.groundT = GROUND_CACHE_STEP
+        d.groundY = (terrainHeight and terrainHeight(x, z)) or 0
+      end
+      local bob = math.sin(pondDucksT * 1.8 + d.phase) * 0.03
+      SetPosition(d.ent, { x = x, y = (d.groundY or 0) + 0.02 + bob, z = z })
+      SetRotationY(d.ent, -d.angle)
     end
   end
 end
@@ -1953,12 +2038,17 @@ function butterfliesActive()
   return not (isNight ~= nil and isNight())
 end
 
+local butterfliesShown = nil
+local butterfliesMoveAcc = 0
+
 function spawnButterflies()
   for _, b in ipairs(butterflies) do
     if b.l ~= nil then Despawn(b.l) end
     if b.r ~= nil then Despawn(b.r) end
   end
   butterflies = {}
+  butterfliesShown = nil
+  butterfliesMoveAcc = 0
   for i = 1, 6 do
     local l = SpawnPrefab("rv_butterfly", { x = 0, y = -60, z = 0 })
     local r = SpawnPrefab("rv_butterfly", { x = 0, y = -60, z = 0 })
@@ -1978,35 +2068,52 @@ end
 function updateButterflies(dt)
   if #butterflies == 0 then return end
   local active = butterfliesActive()
-  butterfliesT = (butterfliesT or 0) + dt
-  for _, b in ipairs(butterflies) do
-    SetVisible(b.l, active)
-    SetVisible(b.r, active)
-    if active then
-      b.angle = b.angle + b.speed * dt
-      local t = butterfliesT * 1.7 + b.phase
-      local ax = (wildlifeAnchor and wildlifeAnchor.x) or rv.x
-      local az = (wildlifeAnchor and wildlifeAnchor.z) or rv.z
-      local x = ax + math.cos(b.angle) * b.radius + math.sin(t) * 0.55
-      local z = az + math.sin(b.angle) * b.radius + math.cos(t * 0.8) * 0.55
-      local gy = (terrainHeight and terrainHeight(x, z)) or 0
-      local y = gy + b.bob + math.sin(t * 2.1) * 0.22
-      local flap = 0.35 + 0.65 * math.abs(math.sin(butterfliesT * 16 + b.phase))
-      local ox, oz = math.cos(b.angle) * 0.055, -math.sin(b.angle) * 0.055
-      SetPosition(b.l, { x = x - ox, y = y, z = z - oz })
-      SetPosition(b.r, { x = x + ox, y = y, z = z + oz })
-      SetRotationY(b.l, -b.angle)
-      SetRotationY(b.r, -b.angle)
-      SetScale(b.l, 0.11 * flap, 0.02, 0.14)
-      SetScale(b.r, 0.11 * flap, 0.02, 0.14)
+  if active ~= butterfliesShown then
+    butterfliesShown = active
+    for _, b in ipairs(butterflies) do
+      SetVisible(b.l, active)
+      SetVisible(b.r, active)
     end
+  end
+  if not active then return end
+  butterfliesMoveAcc = butterfliesMoveAcc + (dt or 0)
+  if butterfliesMoveAcc < WILDLIFE_STEP then return end
+  local step = butterfliesMoveAcc
+  butterfliesMoveAcc = 0
+  butterfliesT = (butterfliesT or 0) + step
+  for _, b in ipairs(butterflies) do
+    b.angle = b.angle + b.speed * step
+    local t = butterfliesT * 1.7 + b.phase
+    local ax = (wildlifeAnchor and wildlifeAnchor.x) or rv.x
+    local az = (wildlifeAnchor and wildlifeAnchor.z) or rv.z
+    local x = ax + math.cos(b.angle) * b.radius + math.sin(t) * 0.55
+    local z = az + math.sin(b.angle) * b.radius + math.cos(t * 0.8) * 0.55
+    b.groundT = (b.groundT or 0) - step
+    if b.groundT <= 0 then
+      b.groundT = GROUND_CACHE_STEP
+      b.groundY = (terrainHeight and terrainHeight(x, z)) or 0
+    end
+    local y = (b.groundY or 0) + b.bob + math.sin(t * 2.1) * 0.22
+    local flap = 0.35 + 0.65 * math.abs(math.sin(butterfliesT * 16 + b.phase))
+    local ox, oz = math.cos(b.angle) * 0.055, -math.sin(b.angle) * 0.055
+    SetPosition(b.l, { x = x - ox, y = y, z = z - oz })
+    SetPosition(b.r, { x = x + ox, y = y, z = z + oz })
+    SetRotationY(b.l, -b.angle)
+    SetRotationY(b.r, -b.angle)
+    SetScale(b.l, 0.11 * flap, 0.02, 0.14)
+    SetScale(b.r, 0.11 * flap, 0.02, 0.14)
   end
 end
 
 -- 农场风车：4 片叶片绕轮毂旋转
+local windmillMoveAcc = 0
 function updateWindmill(dt)
   if windmill == nil or #(windmill.blades or {}) == 0 then return end
-  windmill.angle = (windmill.angle or 0) + (dt or 0) * 0.55
+  windmillMoveAcc = windmillMoveAcc + (dt or 0)
+  if windmillMoveAcc < WILDLIFE_STEP then return end
+  local step = windmillMoveAcc
+  windmillMoveAcc = 0
+  windmill.angle = (windmill.angle or 0) + step * 0.55
   for i, b in ipairs(windmill.blades) do
     local a = windmill.angle + (i - 1) * math.pi * 0.5
     SetPosition(b, { x = windmill.x + math.sin(a) * 1.45,
@@ -2587,17 +2694,47 @@ function campfireHintText()
 end
 
 -- 营火暖光的轻微跳动：没有灯光强度 API，用位置抖动 + 高度起伏模拟火光
+local campfireLightShown = nil
+local campfireLightAcc = 0
+local campfireFlamesShown = nil
 function updateCampfireLight(dt)
   if SURVIVAL ~= nil then
     updateCampfireFuel((dt or 0) * (SURVIVAL.timeScale or 1))
   end
   if campfireLight == nil or campfire == nil then return end
   if not campfireOn then
-    SetVisible(campfireLight, false)
+    if campfireLightShown == false and campfireFlamesShown == false then return end
+    if campfireLightShown ~= false then
+      campfireLightShown = false
+      SetVisible(campfireLight, false)
+    end
+    for _, f in ipairs(campfireFlames or {}) do
+      if f.shown ~= false then
+        f.shown = false
+        SetVisible(f.ent, false)
+      end
+    end
+    campfireFlamesShown = false
     return
   end
-  SetVisible(campfireLight, true)
-  campfireLightT = (campfireLightT or 0) + dt
+  if campfireLightShown ~= true then
+    campfireLightShown = true
+    SetVisible(campfireLight, true)
+  end
+  if campfireFlamesShown ~= true then
+    campfireFlamesShown = true
+    for _, f in ipairs(campfireFlames or {}) do
+      if f.shown ~= true then
+        f.shown = true
+        SetVisible(f.ent, true)
+      end
+    end
+  end
+  campfireLightAcc = campfireLightAcc + (dt or 0)
+  if campfireLightAcc < WILDLIFE_STEP then return end
+  local step = campfireLightAcc
+  campfireLightAcc = 0
+  campfireLightT = (campfireLightT or 0) + step
   local j = math.sin(campfireLightT * 11.0) * 0.09 +
             math.sin(campfireLightT * 17.3) * 0.05
   SetPosition(campfireLight, {

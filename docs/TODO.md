@@ -219,6 +219,9 @@
   + 完整/分片回退，客户端合并；`--delta-snapshots` 开关；单测 884/884。
 - **2026-12-22 渲染热路径/AOI**：scene uniform 名称静态表、shader stamp dense 表；
   AOI 网格重建 vector 去重 + unordered_map 单元；单测 884/884、smoke 0 失败。
+- **2026-12-22 房车脚本热路径**：野生动物/风车/营火 30Hz+可见性缓存+地形高度缓存、
+  天气粒子表复用、flow key 预缓存、轮胎物理临时表复用；RV scripts 1.86→1.29ms，
+  项目自测 0 FAIL。
 
 ---
 

@@ -125,6 +125,19 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.3i 本轮新增：房车项目脚本热路径优化（projects/rv）
+
+- `lc_scenery.lua` 野生动物/风车/营火动画降为 30Hz 累加 dt 更新（运动速度不变），
+  可见性切换只在状态变化时调用 `SetVisible`；兔子/鹿/野鸭/蝴蝶的 `terrainHeight`
+  采样缓存到 4Hz，消除每帧约 20+ 次地形高度查询；营火熄灭时早退。
+- `lc_weather.lua` 雨滴/雾缕/萤火虫粒子复用参数表，避免每粒子构造 5 个临时表；
+  `lc_flow.lua` 预缓存 timer/tick 累加器 key，`tick()` 不再每帧拼接字符串；
+  `garage.lua` 仅在炮塔模块状态变化时更新 flow 变量。
+- `lc_terrain.lua` 轮胎物理循环复用点/冲量/扭矩临时表与 4 轮结果数组，
+  `tireRibStep` 在热路径复用内部三张表（自测调用仍返回独立表）。
+- RV bench（180 帧，wet 驾驶起始）：稳态 `runtime.scripts` 1.86→1.29ms，
+  avg 13.81→12.95ms，max 94.7→88.8ms；项目自测 0 FAIL。
+
 ### 2.3h 本轮新增：渲染热路径去分配 + AOI 网格重建优化
 
 - `Renderer::ApplySceneUniforms` 点光/聚光/点阴影 uniform 名称改为静态表，消除每个
