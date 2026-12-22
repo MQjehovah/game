@@ -61,6 +61,7 @@ $shaders = @(
     "particle_soft;particle_soft.vert;particle_soft.frag",
     "decal;decal.vert;decal.frag",
     "lit_terrain;lit.vert;lit.frag;TERRAIN_SPLAT=1",
+    "lit_terrain_layers;lit.vert;lit.frag;TERRAIN_LAYERS=1",
     # Step E/E2: temporal AA (resolve + sharpen), motion vectors, and the
     # backend-internal MSAA depth resolve the resolve pass reprojects from.
     "velocity;velocity.vert;velocity.frag",

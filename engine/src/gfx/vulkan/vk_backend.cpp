@@ -815,6 +815,7 @@ public:
         if (descLayoutSet1_) vkDestroyDescriptorSetLayout(device_, descLayoutSet1_, nullptr);
         if (pipelineLayout_) vkDestroyPipelineLayout(device_, pipelineLayout_, nullptr);
 
+        DestroyDeferredBuffers();
         vkDestroyDevice(device_, nullptr);
         vkDestroySurfaceKHR(instance_, surface_, nullptr);
         if (debugMessenger_ != VK_NULL_HANDLE) {
@@ -1517,13 +1518,12 @@ public:
     }
 
     void DestroyMesh(const MeshHandle& mesh) override {
-        FlushPendingWorkBeforeDestroy(nullptr);
         auto it = meshes_.find(mesh.vao);
         if (it == meshes_.end()) return;
-        if (it->second.vbo) vkDestroyBuffer(device_, it->second.vbo, nullptr);
-        if (it->second.vboMem) vkFreeMemory(device_, it->second.vboMem, nullptr);
-        if (it->second.ibo) vkDestroyBuffer(device_, it->second.ibo, nullptr);
-        if (it->second.iboMem) vkFreeMemory(device_, it->second.iboMem, nullptr);
+        // Buffers may still be referenced by the recording or in-flight frame;
+        // defer the actual vkDestroy until the next frame fence completes.
+        DeferDestroyBuffer(it->second.vbo, it->second.vboMem);
+        DeferDestroyBuffer(it->second.ibo, it->second.iboMem);
         meshes_.erase(it);
     }
 
@@ -1538,9 +1538,7 @@ public:
         if (!CreateDeviceBuffer(vbytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, vertices, &vbo, &mem)) {
             return;
         }
-        vkDeviceWaitIdle(device_);
-        if (it->second.vbo) vkDestroyBuffer(device_, it->second.vbo, nullptr);
-        if (it->second.vboMem) vkFreeMemory(device_, it->second.vboMem, nullptr);
+        DeferDestroyBuffer(it->second.vbo, it->second.vboMem);
         it->second.vbo = vbo;
         it->second.vboMem = mem;
         it->second.vertexCount = vertexCount;
@@ -1804,12 +1802,13 @@ public:
     // ------------------------------------------------------------------
     // Frame
     // ------------------------------------------------------------------
-    void BeginFrame() override {}
+    void BeginFrame() override { inAppFrame_ = true; }
 
     void EndFrame() override {
         Frame& f = CurrentFrame();
         EndRenderPassIfActive(f);
         inFrame_ = false;
+        inAppFrame_ = false;
         frameReady_ = false;
         if (!acquired_ && swapchain_) AcquireSwapchainImage(f);
         acquired_ = false;
@@ -2193,6 +2192,9 @@ private:
             timestampValidBits_ = families[queueFamily_].timestampValidBits;
         }
         timestampPeriod_ = timestampValidBits_ > 0 ? props.limits.timestampPeriod : 0.0f;
+        // Cache the memory heap/type table once: vkGetPhysicalDeviceMemoryProperties
+        // is a driver round-trip and terrain streaming allocates buffers per chunk.
+        vkGetPhysicalDeviceMemoryProperties(physicalDevice_, &memProps_);
         NEON_LOG_CAT(neon::core::LogCategory::Gfx, neon::core::LogLevel::Info,
                      "Vulkan: using \"%s\" apiVersion=%u.%u.%u", props.deviceName,
                      VK_VERSION_MAJOR(props.apiVersion), VK_VERSION_MINOR(props.apiVersion),
@@ -2693,10 +2695,9 @@ private:
     }
 
     uint32_t FindMemoryType(uint32_t typeBits, VkMemoryPropertyFlags flags) {
-        VkPhysicalDeviceMemoryProperties props;
-        vkGetPhysicalDeviceMemoryProperties(physicalDevice_, &props);
-        for (uint32_t i = 0; i < props.memoryTypeCount; ++i) {
-            if ((typeBits & (1u << i)) && (props.memoryTypes[i].propertyFlags & flags) == flags)
+        for (uint32_t i = 0; i < memProps_.memoryTypeCount; ++i) {
+            if ((typeBits & (1u << i)) &&
+                (memProps_.memoryTypes[i].propertyFlags & flags) == flags)
                 return i;
         }
         return UINT32_MAX;
@@ -2735,6 +2736,81 @@ private:
         return true;
     }
 
+    // Fallback synchronous upload (outside a renderer frame / scratch full).
+    bool UploadDeviceBufferSync(VkBuffer dest, const void* data, size_t size) {
+        VkBuffer staging;
+        VkDeviceMemory stagingMem;
+        if (!CreateHostBuffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &staging, &stagingMem)) {
+            return false;
+        }
+        void* mapped = nullptr;
+        vkMapMemory(device_, stagingMem, 0, size, 0, &mapped);
+        std::memcpy(mapped, data, size);
+        vkUnmapMemory(device_, stagingMem);
+
+        VkCommandPool pool;
+        CreateCommandPool(&pool);
+        VkCommandBuffer cmd = BeginOneShot(pool);
+        VkBufferCopy copy{};
+        copy.size = size;
+        vkCmdCopyBuffer(cmd, staging, dest, 1, &copy);
+        VkBufferMemoryBarrier bar{};
+        bar.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+        bar.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        bar.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT;
+        bar.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        bar.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        bar.buffer = dest;
+        bar.offset = 0;
+        bar.size = VK_WHOLE_SIZE;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, 0, 0, nullptr, 1, &bar,
+                             0, nullptr);
+        vkEndCommandBuffer(cmd);
+        SubmitQueue(CurrentFrame(), cmd);
+        vkFreeCommandBuffers(device_, pool, 1, &cmd);
+        vkDestroyCommandPool(device_, pool, nullptr);
+        vkDestroyBuffer(device_, staging, nullptr);
+        vkFreeMemory(device_, stagingMem, nullptr);
+        return true;
+    }
+
+    // Uploads into the currently recording frame command buffer using the
+    // host-visible frame scratch ring as staging. This removes the per-buffer
+    // vkQueueSubmit + fence wait that made terrain chunk streaming stall for
+    // tens of milliseconds on Vulkan: all copies are ordered before the draws
+    // in the same command buffer by a transfer->vertex-input barrier.
+    bool RecordBufferUpload(VkBuffer dest, const void* data, size_t size) {
+        if (!data || size == 0 || frames_.empty()) return false;
+        if (!inAppFrame_ && !frameReady_) return false;
+        EnsureFrameStarted();
+        Frame& f = CurrentFrame();
+        if (!f.cmd) return false;
+        EndRenderPassIfActive(f);
+        if (!f.cmdOpen) OpenCmd(f);
+        uint64_t offset = 0;
+        if (!ScratchAlloc(f, size, 16, &offset)) return false;
+        std::memcpy(f.scratchPtr + offset, data, size);
+        VkBufferCopy copy{};
+        copy.srcOffset = offset;
+        copy.dstOffset = 0;
+        copy.size = size;
+        vkCmdCopyBuffer(f.cmd, f.scratch, dest, 1, &copy);
+        VkBufferMemoryBarrier bar{};
+        bar.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+        bar.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        bar.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT;
+        bar.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        bar.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        bar.buffer = dest;
+        bar.offset = 0;
+        bar.size = VK_WHOLE_SIZE;
+        vkCmdPipelineBarrier(f.cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, 0, 0, nullptr, 1, &bar,
+                             0, nullptr);
+        return true;
+    }
+
     bool CreateDeviceBuffer(size_t size, VkBufferUsageFlags usage, const void* data,
                             VkBuffer* buffer, VkDeviceMemory* mem) {
         VkBufferCreateInfo bi{};
@@ -2751,30 +2827,30 @@ private:
             return false;
         }
         vkBindBufferMemory(device_, *buffer, *mem, 0);
+        if (!data || size == 0) return true;
+        if (RecordBufferUpload(*buffer, data, size)) return true;
+        if (UploadDeviceBufferSync(*buffer, data, size)) return true;
+        vkDestroyBuffer(device_, *buffer, nullptr);
+        vkFreeMemory(device_, *mem, nullptr);
+        *buffer = VK_NULL_HANDLE;
+        *mem = VK_NULL_HANDLE;
+        return false;
+    }
 
-        VkBuffer staging;
-        VkDeviceMemory stagingMem;
-        if (!CreateHostBuffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &staging, &stagingMem)) {
-            return false;
+    void DeferDestroyBuffer(VkBuffer buffer, VkDeviceMemory mem) {
+        if (buffer == VK_NULL_HANDLE && mem == VK_NULL_HANDLE) return;
+        DeferredBuffer d;
+        d.buffer = buffer;
+        d.mem = mem;
+        deferredBuffers_.push_back(d);
+    }
+
+    void DestroyDeferredBuffers() {
+        for (const DeferredBuffer& d : deferredBuffers_) {
+            if (d.buffer) vkDestroyBuffer(device_, d.buffer, nullptr);
+            if (d.mem) vkFreeMemory(device_, d.mem, nullptr);
         }
-        void* mapped = nullptr;
-        vkMapMemory(device_, stagingMem, 0, size, 0, &mapped);
-        std::memcpy(mapped, data, size);
-        vkUnmapMemory(device_, stagingMem);
-
-        VkCommandPool pool;
-        CreateCommandPool(&pool);
-        VkCommandBuffer cmd = BeginOneShot(pool);
-        VkBufferCopy copy{};
-        copy.size = size;
-        vkCmdCopyBuffer(cmd, staging, *buffer, 1, &copy);
-        vkEndCommandBuffer(cmd);
-        SubmitQueue(CurrentFrame(), cmd);
-        vkFreeCommandBuffers(device_, pool, 1, &cmd);
-        vkDestroyCommandPool(device_, pool, nullptr);
-        vkDestroyBuffer(device_, staging, nullptr);
-        vkFreeMemory(device_, stagingMem, nullptr);
-        return true;
+        deferredBuffers_.clear();
     }
 
     bool CreateImage(int width, int height, VkFormat format, uint32_t samples,
@@ -3149,6 +3225,7 @@ private:
         inFrame_ = true;
         vkWaitForFences(device_, 1, &f.fence, VK_TRUE, UINT64_MAX);
         vkResetFences(device_, 1, &f.fence);
+        DestroyDeferredBuffers();
         HarvestGpuTimers(f);
         f.activeTimers.clear();
         f.timerCursor = 0;
@@ -3981,7 +4058,14 @@ private:
     VkSampleCountFlags maxSampleCounts_ = VK_SAMPLE_COUNT_1_BIT;
     uint32_t timestampValidBits_ = 0;
     float timestampPeriod_ = 0.0f;
+    VkPhysicalDeviceMemoryProperties memProps_{};
     bool memoryBudgetSupported_ = false;
+    bool inAppFrame_ = false;
+    struct DeferredBuffer {
+        VkBuffer buffer = VK_NULL_HANDLE;
+        VkDeviceMemory mem = VK_NULL_HANDLE;
+    };
+    std::vector<DeferredBuffer> deferredBuffers_;
     std::unordered_map<std::string, float> gpuTimerMs_;
     uint32_t imageIndex_ = 0;
     uint32_t frameIndex_ = 0;

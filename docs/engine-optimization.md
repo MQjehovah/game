@@ -125,6 +125,20 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.3d 本轮新增：Vulkan 帧内缓冲上传批处理 + 网格销毁延迟 + 地形层 shader 补齐
+
+- `Renderer::BeginFrame` 转发 `backend_->BeginFrame()`；Vulkan `inAppFrame_` 期间
+  `CreateDeviceBuffer` 改用当前帧 command buffer：数据写入 per-frame host scratch ring，
+  `vkCmdCopyBuffer` + `transfer→vertex-input` barrier 原地记录，取消每缓冲
+  `vkQueueSubmit + fence wait`；帧外/scratch 满时回退原同步上传。
+- `DestroyMesh` / `UpdateMeshVertices` 不再 `vkDeviceWaitIdle`：旧 VBO/IBO 进入
+  deferred 列表，下一帧 fence 完成后统一释放，减少地形流式换块卡顿。
+- 缓存 `VkPhysicalDeviceMemoryProperties`（`FindMemoryType` 不再每次分配查询驱动）。
+- `gen_vk_shaders.ps1` 补 `lit_terrain_layers` 变体并重新生成 `vk_shaders.hpp`，
+  Vulkan 启动不再报缺 SPIR-V。
+- Vulkan RV bench（180 帧）稳态 `draw.terrainUpd=0.06ms`、`draw.main=6.56ms`、
+  `BENCH-GPU scene=13.91ms post=1.84ms`；单测 881/881、GL smoke 0 失败、Vulkan smoke 0 失败。
+
 ### 2.3c 本轮新增：文档 UI 按键焦点导航 + 按下/聚焦视觉
 
 - `UiDocument` 新增按下态/聚焦态绘制：按钮按下时填充变暗+边框提亮，聚焦时 3px 焦点环；

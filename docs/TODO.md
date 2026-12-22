@@ -208,6 +208,9 @@
   重算 3D voice 衰减/声像，Player 用相机每帧更新监听者；单测 880/880。
 - **2026-12-22 文档 UI 焦点/按下态**：`MoveFocus/ActivateFocused/Focused` 键盘导航 +
   按钮按下/聚焦绘制；单测 881/881、smoke 0 失败。
+- **2026-12-22 Vulkan 上传批处理（V2）**：帧内 scratch copy 上传、延迟网格缓冲销毁、
+  缓存显存属性、补 `lit_terrain_layers` SPIR-V；Vulkan bench GPU scene 13.9ms、
+  单测 881/881、双后端 smoke 0 失败。
 
 ---
 

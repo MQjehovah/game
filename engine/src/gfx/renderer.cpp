@@ -324,6 +324,7 @@ void Renderer::InitBuiltinResources() {
 }
 
 void Renderer::BeginFrame(const Color& clearColor, float clearDepth) {
+    if (backend_) backend_->BeginFrame();
     ++sceneUniformStamp_; // B1: a new frame invalidates the scene uniform cache
     skyTime_ += 1.0f / 60.0f; // cloud drift clock (close enough for a sky)
     stats_ = RenderStats{};
