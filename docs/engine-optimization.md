@@ -125,6 +125,22 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.3j 本轮新增：房车游戏性/导航与生存反馈（projects/rv）
+
+- 导航：`drawCompass` 泛化为驾驶/步行共用（原点/朝向/步行标记），新增 `compassMarkerX`
+  方位投影；罗盘始终以绿色方块标出营地，步行时蓝色圆点标出房车，低油/低血沿用青色/红色三角，
+  罗盘下方读出行车/步行到营地距离（步行同时显示到房车距离）。
+- 地图：小地图营地绿色双环（超出范围贴边指向）；世界地图营地双环 + “安全区”标注，
+  底部摘要显示当前距营地距离。
+- 生存反馈：新增 `survivalAlertLines` / `drawSurvivalAlerts`，低血 / 口渴 / 饥饿 / 体力见底时
+  在罗盘下方持续显示可执行提示（按背包实际物品直接给出 `[1]`水瓶、`[2]`罐头等数字快捷键）；
+  `lowHealthHintText` 支持传入当前坐标按步行位置计算诊所距离；安全状态下早退不建表；
+  有货运合同时低油量提示下移避免与追踪条文字重叠。
+- 交互/快捷物品：`QUICK_ITEM_KEYS` / `QUICK_ITEM_BY_ID` 统一物品条、背包面板与 `handleQuickItem`
+  键位，物品条显示 `[1]水x2`；驾驶中也可用 1-0 快捷吃喝；所有可交互目标均显示世界空间 `E` 标记。
+- 自测新增 `compass marker projection` / `quick item keys` / `survival alerts`；
+  项目自测 436 项 0 FAIL（help 面板 22/22 行布局仍适配 720p）。
+
 ### 2.3i 本轮新增：房车项目脚本热路径优化（projects/rv）
 
 - `lc_scenery.lua` 野生动物/风车/营火动画降为 30Hz 累加 dt 更新（运动速度不变），

@@ -182,7 +182,9 @@ function drawInventoryStrip(x, y)
   local parts = {}
   for _, id in ipairs(ITEM_ORDER) do
     if (inv[id] or 0) > 0 then
-      parts[#parts + 1] = itemName(id) .. "x" .. inv[id]
+      local key = QUICK_ITEM_BY_ID and QUICK_ITEM_BY_ID[id]
+      parts[#parts + 1] = (key and ("[" .. key .. "]") or "") ..
+                          itemName(id) .. "x" .. inv[id]
     end
   end
   if #parts == 0 then parts[1] = "背包空空" end
@@ -205,9 +207,8 @@ function drawInteractionPrompt(vw, vh)
                      enabled and 0.84 or 0.62, enabled and 0.82 or 0.62,
                      enabled and 0.72 or 0.58, 1)
   end
-  -- 世界空间小标记
-  if (nearAction.kind == "station" or nearAction.kind == "fish"
-      or nearAction.kind == "campfire") and nearAction.x then
+  -- 世界空间小标记：所有可交互目标都标出，帮助在场景里定位
+  if nearAction.x ~= nil and nearAction.z ~= nil then
     local sp = WorldToScreen(nearAction.x, 1.0, nearAction.z)
     if sp then
       local col = enabled and 0.92 or 0.45
@@ -242,6 +243,65 @@ function drawAutoSaveHint()
   local vw = (vp and vp.w) or 1280
   local a = math.min(1, t)
   drawTextRight("已自动保存", vw - 14, 212, 11, 0.62, 0.80, 0.66, 0.85 * a)
+end
+
+-- 关键生存警告：低血 / 口渴 / 饥饿 / 体力见底时给出可执行的快捷提示。
+-- 只在阈值以下返回，顺序按危险程度排列（最多显示 2 条）。
+function survivalAlertLines()
+  local out = {}
+  local n = needs or {}
+  local invTable = inv or {}
+  local function held(id) return (invTable[id] or 0) > 0 end
+  if lowHealthHintText ~= nil and (n.health or 100) < 30 then
+    local px, pz = rv.x, rv.z
+    if onFoot and player ~= nil and player.active then
+      px, pz = player.x, player.z
+    end
+    local txt = lowHealthHintText(n.health, px, pz)
+    if txt ~= nil then out[#out + 1] = { txt, 1.0, 0.42, 0.36 } end
+  end
+  if (n.thirst or 100) < 20 then
+    local txt
+    if held("water") then txt = "口渴！按 [1] 喝瓶装水"
+    elseif held("brew") then txt = "口渴！按 [4] 喝热咖啡"
+    else txt = "口渴！回房车水槽喝水，或到湖边取水"
+    end
+    out[#out + 1] = { txt, 1.0, 0.68, 0.34 }
+  end
+  if (n.hunger or 100) < 20 then
+    local txt
+    if held("canned") then txt = "饥饿！按 [2] 吃罐头"
+    elseif held("meal") then txt = "饥饿！按 [3] 吃热饭"
+    elseif held("fish") then txt = "饥饿！按 [9] 吃烤鱼"
+    elseif held("fishsoup") then txt = "饥饿！按 [0] 喝鱼汤"
+    elseif held("rawfood") then txt = "饥饿！按 [5] 吃生食材（会掉血）"
+    else txt = "饥饿！回房车灶台做饭，或搜索补给箱"
+    end
+    out[#out + 1] = { txt, 1.0, 0.68, 0.34 }
+  end
+  if (n.energy or 100) < 15 then
+    out[#out + 1] = { "体力不支！回房车床上睡一觉", 0.95, 0.78, 0.40 }
+  end
+  return out
+end
+
+-- 把生存警告画在罗盘下方（步行/驾驶共用），最多两条，带深色底条保证可读
+function drawSurvivalAlerts(vw, baseY)
+  if survivalAlertLines == nil then return end
+  -- 常见情况：所有需求都在安全线以上，直接早退避免每帧建表
+  local n = needs
+  if n ~= nil and (n.health or 100) >= 30 and (n.thirst or 100) >= 20 and
+     (n.hunger or 100) >= 20 and (n.energy or 100) >= 15 then return end
+  local lines = survivalAlertLines()
+  if #lines == 0 then return end
+  local cx = math.floor(vw * 0.5)
+  for i = 1, math.min(2, #lines) do
+    local l = lines[i]
+    local y = baseY + (i - 1) * 17
+    local w = utf8Width(l[1], 12)
+    DrawRect(cx - w * 0.5 - 8, y - 3, w + 16, 18, 0.03, 0.04, 0.05, 0.72)
+    drawTextCentered(l[1], cx, y, 12, l[2], l[3], l[4], 1)
+  end
 end
 
 -- 步行时房车方位角差（用于屏幕边缘箭头）
@@ -279,6 +339,12 @@ function drawFpHud()
   drawInteractionPrompt(vw, vh)
   drawInventoryStrip(math.floor(vw * 0.5), vh - 156)
   if job ~= nil then drawJobTracker(vw) end
+  -- 步行罗盘：航向、货运目标、房车与营地方位，避免在荒野里迷失方向
+  if player ~= nil and player.x ~= nil then
+    drawCompass(vw, player.x, player.z, player.yaw, true)
+  else
+    drawCompass(vw, rv.x, rv.z, rv.yaw, true)
+  end
 
   local hints = {
     "WASD 移动   Shift 疾跑   E 交互",
@@ -340,17 +406,17 @@ function drawFpHud()
                        1.0, 0.72, 0.42, 0.95)
     end
   end
+  drawSurvivalAlerts(vw, 196)
   if drawNewGameHint ~= nil then drawNewGameHint(vw, vh) end
 end
 
 -- 快速使用物品：1 水瓶 / 2 罐头 / 3 热饭 / 4 热咖啡 / 5 生食材
+-- 映射定义在 lc_config（QUICK_ITEM_KEYS），与物品条/背包面板保持一致。
 function handleQuickItem()
-  local map = { ["1"] = "water", ["2"] = "canned", ["3"] = "meal",
-                ["4"] = "brew", ["5"] = "rawfood", ["6"] = "coffee",
-                ["7"] = "seed", ["8"] = "repairkit", ["9"] = "fish",
-                ["0"] = "fishsoup" }
-  for key, id in pairs(map) do
-    if ActionPressed(key) then
+  if QUICK_ITEM_KEYS == nil or QUICK_ITEM_ORDER == nil then return false end
+  for _, key in ipairs(QUICK_ITEM_ORDER) do
+    local id = QUICK_ITEM_KEYS[key]
+    if id ~= nil and ActionPressed(key) then
       if id == "repairkit" then
         toast.text = "修理包要在工作台使用"
         toast.t = 2.0
@@ -551,9 +617,27 @@ function drawBuildHud()
   if toast.t > 0 then drawBanner(toast.text, 120, 16) end
 end
 
--- 驾驶罗盘：顶部一条 ±60° 的刻度带，标 N/E/S/W 与货运目标方位
-function drawCompass(vw)
-  local heading = compassHeading(rv.yaw + (driveLookYaw or 0))
+-- 罗盘方位投影：目标相对当前朝向的方位差在 ±60° 内时返回屏幕 x，否则 nil
+function compassMarkerX(cx, half, x, z, tx, tz, yaw)
+  local b = dirYaw(tx - x, tz - z)
+  local d = b - (yaw or 0)
+  while d > math.pi do d = d - 2 * math.pi end
+  while d < -math.pi do d = d + 2 * math.pi end
+  local deg = -math.deg(d)
+  if math.abs(deg) <= 60 then
+    return cx + deg / 60 * half
+  end
+  return nil
+end
+
+-- 驾驶/步行罗盘：顶部一条 ±60° 的刻度带，标 N/E/S/W、货运目标方位、
+-- 低油加油站、低血诊所、营地（绿）与步行时的房车（蓝）。
+-- 可选参数：原点 x/z、朝向 yaw、是否步行模式。
+function drawCompass(vw, originX, originZ, viewYaw, onFootFlag)
+  local x0 = originX or rv.x
+  local z0 = originZ or rv.z
+  local yaw = viewYaw or (rv.yaw + (driveLookYaw or 0))
+  local heading = compassHeading(yaw)
   local cw, ch = 340, 24
   local cx = vw * 0.5
   local cy = 150
@@ -585,8 +669,8 @@ function drawCompass(vw)
     end
   end
   -- 货运目标方位：金色三角
-  if job ~= nil then
-    local delta = jobBearingDelta(rv.x, rv.z, rv.yaw + (driveLookYaw or 0))
+  if job ~= nil and jobBearingDelta ~= nil then
+    local delta = jobBearingDelta(x0, z0, yaw)
     local deg = -math.deg(delta)
     if math.abs(deg) <= 60 then
       local x = cx + deg / 60 * half
@@ -594,20 +678,27 @@ function drawCompass(vw)
       DrawLine(x + 5, cy + ch - 2, x, cy + ch - 8, 2, 1.0, 0.82, 0.32, 1)
     end
   end
+  -- 营地（安全区）方位：绿色方块，始终指引回家方向
+  local camp = (nodeById ~= nil) and nodeById("camp") or nil
+  local campDist = nil
+  if camp ~= nil then
+    local cdx, cdz = camp.x - x0, camp.z - z0
+    campDist = math.sqrt(cdx * cdx + cdz * cdz)
+    local x = compassMarkerX(cx, half, x0, z0, camp.x, camp.z, yaw)
+    if x ~= nil then
+      DrawRect(x - 3, cy + 7, 6, 6, 0.45, 0.92, 0.58, 1)
+      DrawRectOutline(x - 4, cy + 6, 8, 8, 0.12, 0.28, 0.18, 0.9)
+    end
+  end
   -- 低油量：青色小三角标出最近的加油站
   if lowFuelCompassActive ~= nil and
      lowFuelCompassActive((fuel or 0) / fuelMax()) and
      nearestFuelStop ~= nil then
-    local st = nearestFuelStop(rv.x, rv.z)
+    local st = nearestFuelStop(x0, z0)
     local nd = (st ~= nil and nodeById ~= nil) and nodeById(st.id) or nil
     if nd ~= nil then
-      local b = dirYaw(nd.x - rv.x, nd.z - rv.z)
-      local d = b - (rv.yaw + (driveLookYaw or 0))
-      while d > math.pi do d = d - 2 * math.pi end
-      while d < -math.pi do d = d + 2 * math.pi end
-      local deg = -math.deg(d)
-      if math.abs(deg) <= 60 then
-        local x = cx + deg / 60 * half
+      local x = compassMarkerX(cx, half, x0, z0, nd.x, nd.z, yaw)
+      if x ~= nil then
         DrawLine(x - 4, cy + 2, x, cy + 7, 2, 0.45, 0.90, 0.95, 1)
         DrawLine(x + 4, cy + 2, x, cy + 7, 2, 0.45, 0.90, 0.95, 1)
       end
@@ -618,17 +709,39 @@ function drawCompass(vw)
      lowHealthCompassActive(needs and needs.health) and nodeById ~= nil then
     local nd = nodeById("clinic")
     if nd ~= nil then
-      local b = dirYaw(nd.x - rv.x, nd.z - rv.z)
-      local d = b - (rv.yaw + (driveLookYaw or 0))
-      while d > math.pi do d = d - 2 * math.pi end
-      while d < -math.pi do d = d + 2 * math.pi end
-      local deg = -math.deg(d)
-      if math.abs(deg) <= 60 then
-        local x = cx + deg / 60 * half
+      local x = compassMarkerX(cx, half, x0, z0, nd.x, nd.z, yaw)
+      if x ~= nil then
         DrawLine(x - 4, cy + 2, x, cy + 7, 2, 0.98, 0.42, 0.40, 1)
         DrawLine(x + 4, cy + 2, x, cy + 7, 2, 0.98, 0.42, 0.40, 1)
       end
     end
+  end
+  -- 步行时：蓝色圆点标出房车方位
+  local rvDist = nil
+  if onFootFlag then
+    local rdx, rdz = rv.x - x0, rv.z - z0
+    rvDist = math.sqrt(rdx * rdx + rdz * rdz)
+    if rvDist > 0.5 then
+      local x = compassMarkerX(cx, half, x0, z0, rv.x, rv.z, yaw)
+      if x ~= nil then
+        DrawCircle(x, cy + ch - 7, 4, 1.5, 0.55, 0.82, 0.98, 1, true)
+        DrawCircle(x, cy + ch - 7, 6.5, 1.2, 0.55, 0.82, 0.98, 0.55, false)
+      end
+    end
+  end
+  -- 罗盘下方读出行车/步行时到营地的距离（步行时并显示到房车距离）
+  local readout = ""
+  if onFootFlag and rvDist ~= nil and rvDist > 3 then
+    readout = string.format("房车 %.0fm", rvDist)
+  end
+  if campDist ~= nil and campDist > 8 then
+    local cpart = string.format("营地 %.0fm", campDist)
+    if readout ~= "" then readout = readout .. " · " .. cpart
+    else readout = cpart end
+  end
+  if readout ~= "" then
+    drawTextCentered(readout, cx, cy + ch + 5, 11,
+                     0.72, 0.88, 0.78, 0.95)
   end
 end
 
@@ -840,6 +953,23 @@ function drawMinimap(vw, vh)
       end
     end
   end
+  -- 营地（安全区）：绿色双环；超出小地图范围时贴边显示，方便随时找回营地
+  local camp = (nodeById ~= nil) and nodeById("camp") or nil
+  if camp ~= nil then
+    local dx, dz = camp.x - rv.x, camp.z - rv.z
+    local d = math.sqrt(dx * dx + dz * dz)
+    if d > 0.01 then
+      local px2, py2
+      if d <= range then
+        px2, py2 = cx + dx * scale, cy - dz * scale
+      else
+        px2, py2 = cx + dx / d * (size * 0.5 - 10),
+                   cy - dz / d * (size * 0.5 - 10)
+      end
+      DrawCircle(px2, py2, 5, 1.5, 0.45, 0.92, 0.58, 1, false)
+      DrawCircle(px2, py2, 1.8, 1.2, 0.45, 0.92, 0.58, 1, true)
+    end
+  end
   DrawLine(cx, cy, cx + math.sin(rv.yaw) * 10,
            cy - math.cos(rv.yaw) * 10, 2, 1.0, 0.85, 0.35, 1)
   DrawCircle(cx, cy, 3, 2, 1.0, 0.85, 0.35, 1, true)
@@ -1043,7 +1173,8 @@ function drawDriveHud()
   local hints = {
     "W 油门   S 刹车/倒车   A/D 转向   Shift 手刹",
     "鼠标 张望   空格 停车   R 车载电台   V 定速",
-    "C " .. (driveView == "cab" and "追逐视角" or "驾驶席视角") .. "   M 世界地图   P 说明",
+    "C " .. (driveView == "cab" and "追逐视角" or "驾驶席视角") ..
+      "   M 世界地图   P 说明   1-0 快捷物品",
   }
   for i, h in ipairs(hints) do
     drawTextRight(h, vw - 14, vh - 74 + (i - 1) * 19, 12, 0.80, 0.79, 0.74, 0.9)
@@ -1101,12 +1232,15 @@ function drawDriveHud()
   if toast.t > 0 then drawBanner(toast.text, 120, 16) end
 
   -- 低油量：续航 + 最近加油站距离；金属不足时提示营地免费补给
+  -- 有货运合同时任务追踪条占据顶部 44-94，提示下移到 98 避免文字重叠
   if (fuel or 0) / fuelMax() < 0.2 and lowFuelHintText ~= nil then
     local hint = lowFuelHintText()
     if hint ~= nil then
-      drawTextCentered(hint, vw * 0.5, 52, 13, 1.0, 0.72, 0.38, 0.95)
+      drawTextCentered(hint, vw * 0.5, (job ~= nil) and 98 or 52, 13,
+                       1.0, 0.72, 0.38, 0.95)
     end
   end
+  drawSurvivalAlerts(vw, 196)
   if drawNewGameHint ~= nil then drawNewGameHint(vw, vh) end
 end
 
@@ -1172,8 +1306,7 @@ function drawInventoryPanel()
   DrawText("按数字快速使用；种子/咖啡豆/修理包要去对应家具", px + 20, py + 46, 12,
            0.72, 0.72, 0.66, 1)
   local colW = (pw - 32) / cols
-  local key = { water="1", canned="2", meal="3", brew="4", rawfood="5",
-                coffee="6", seed="7", repairkit="8", fish="9", fishsoup="0" }
+  local key = QUICK_ITEM_BY_ID or {}
   if #rows == 0 then
     DrawText("背包空空如也", px + 24, py + 78, 15, 0.65, 0.65, 0.6, 1)
   end
@@ -1684,6 +1817,7 @@ local HELP_SECTIONS = {
       "R          车载电台（引擎声/电台）",
       "V          定速巡航（再按取消）",
       "G          喷玻璃水（消耗 1L 水）",
+      "1-0        快捷吃喝（驾驶/步行均可）",
     } },
   { title = "步行 / 营地", lines = {
       "WASD       移动，鼠标张望",
@@ -1708,6 +1842,8 @@ local HELP_SECTIONS = {
       "I          背包",
       "O          车辆保养",
       "P / E      开关本说明",
+      "1-0        快捷物品：[1]水 [2]罐头 [3]热饭 [4]热咖啡",
+      "罗盘       绿=营地 蓝=房车 金=货运 青=加油站 红=诊所",
     } },
   { title = "工作台", lines = {
       "1-4        维修 车体/引擎/轮胎/电瓶",
@@ -1835,13 +1971,21 @@ function drawMapHud()
     local danger = nd.danger or 0
     local known = (mapNodeKnown == nil) or mapNodeKnown(nd)
     if known then
-      DrawCircle(mx2, my2, cur and 7 or 5, cur and 2 or 1.5,
-                 0.45 + danger * 0.17, 0.85 - danger * 0.18, 0.32, 1, true)
+      if nd.id == "camp" then
+        -- 营地：绿色双环 + 安全区标注，在地图上一眼可辨
+        DrawCircle(mx2, my2, 10, 2, 0.45, 0.92, 0.58, 1, false)
+        DrawCircle(mx2, my2, 5, 2, 0.45, 0.92, 0.58, 1, true)
+      else
+        DrawCircle(mx2, my2, cur and 7 or 5, cur and 2 or 1.5,
+                   0.45 + danger * 0.17, 0.85 - danger * 0.18, 0.32, 1, true)
+      end
       local tag = mapServiceTag(nd)
       if tag ~= nil then
         drawTextCentered(tag, mx2 + 13, my2 - 5, 10, 0.95, 0.86, 0.52, 0.95)
       end
-      drawTextCentered(nd.name .. (danger > 0 and string.rep("!", danger) or ""),
+      local label = nd.name .. (danger > 0 and string.rep("!", danger) or "")
+      if nd.id == "camp" then label = nd.name .. " · 安全区" end
+      drawTextCentered(label,
                        mx2, my2 - 20, 12, cur and 1 or 0.82,
                        cur and 0.9 or 0.78, cur and 0.6 or 0.68, 1)
     else
@@ -1910,6 +2054,12 @@ function drawMapHud()
   DrawText("● 房车  ● 地点（越红越危险）  ? 未探索  — 公路  ◎ 货运目标  营/油/医/仓=服务",
            px + 16, py + ph - 24, 11, 0.7, 0.7, 0.65, 1)
   local exploreText = string.format("已探索 %d / %d 个地点", visitedCount or 0, #NODES)
+  local campNd = (nodeById ~= nil) and nodeById("camp") or nil
+  if campNd ~= nil then
+    local cdx, cdz = campNd.x - rv.x, campNd.z - rv.z
+    exploreText = exploreText .. string.format(" · 距营地 %.0fm",
+                                               math.sqrt(cdx * cdx + cdz * cdz))
+  end
   if loreProgressText ~= nil then
     local lp = loreProgressText()
     if lp ~= nil then exploreText = exploreText .. " · " .. lp end

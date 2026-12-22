@@ -95,6 +95,19 @@ ITEMS = {
 }
 ITEM_ORDER = { "water", "canned", "rawfood", "berry", "jam", "stew", "meal", "fishsoup", "feast", "smokedfish", "coffee", "brew", "rawfish", "fish", "seed", "bait", "repairkit", "sparetire", "dirtywater", "tarp", "chains" }
 
+-- 数字键快速使用映射：HUD 物品条、背包面板与按键处理共用同一份，
+-- 避免界面显示的按键和实际生效的按键不一致。
+QUICK_ITEM_KEYS = {
+  ["1"] = "water", ["2"] = "canned", ["3"] = "meal", ["4"] = "brew",
+  ["5"] = "rawfood", ["6"] = "coffee", ["7"] = "seed",
+  ["8"] = "repairkit", ["9"] = "fish", ["0"] = "fishsoup",
+}
+QUICK_ITEM_BY_ID = {
+  water = "1", canned = "2", meal = "3", brew = "4", rawfood = "5",
+  coffee = "6", seed = "7", repairkit = "8", fish = "9", fishsoup = "0",
+}
+QUICK_ITEM_ORDER = { "1", "2", "3", "4", "5", "6", "7", "8", "9", "0" }
+
 -- 钓鱼鱼种（权重 / 尺寸 cm）：越稀有越大，用来做纪录与风味
 FISH_SPECIES = {
   { name = "鲫鱼", w = 44, min = 12, max = 28 },

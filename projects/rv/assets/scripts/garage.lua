@@ -1852,6 +1852,8 @@ function on_update(ent, dt)
       toast.t = 2.4
       if PlaySfx then PlaySfx("click") end
     end
+    -- 驾驶中也能用数字键快捷吃喝（水瓶/罐头/热饭/热咖啡等），不用先停车
+    handleQuickItem()
     updateDrive(dt)
     if updateGearShiftFx ~= nil then updateGearShiftFx() end
     if updateReverseBeep ~= nil then updateReverseBeep(dt) end

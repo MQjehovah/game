@@ -3842,6 +3842,20 @@ function runSelfTest()
        string.format("N=%.0f W=%.0f S=%.0f", n, w, s))
   end
 
+  -- 罗盘标记投影：正前方在中心、偏左在左半区、背后返回 nil（营地/房车/货运共用）
+  do
+    local straight = compassMarkerX(170, 170, 0, 0, 0, 50, 0)
+    local side = compassMarkerX(170, 170, 0, 0, 10, 50, 0)
+    local behind = compassMarkerX(170, 170, 0, 0, 0, -50, 0)
+    ok(r, "compass marker projection",
+       straight ~= nil and math.abs(straight - 170) < 1e-6 and
+       side ~= nil and side < 170 and behind == nil,
+       string.format("straight=%s side=%s behind=%s",
+                     straight and string.format("%.1f", straight) or "nil",
+                     side and string.format("%.1f", side) or "nil",
+                     tostring(behind)))
+  end
+
   -- 步行房车箭头：正前方 delta≈0，转身 90° 后 delta≈-π/2
   do
     local sx, sz = rv.x, rv.z
@@ -4906,6 +4920,51 @@ function runSelfTest()
        hint ~= nil and hint:find("诊所", 1, true) ~= nil and none == nil,
        string.format("low=%s edge=%s hint=%s", tostring(low),
                      tostring(edge), tostring(hint)))
+  end
+
+  -- 快捷物品键位映射：HUD 物品条/背包面板/数字键处理共用同一份
+  do
+    local keys, mapped = 0, 0
+    for _, id in pairs(QUICK_ITEM_KEYS or {}) do keys = keys + 1 end
+    for id, k in pairs(QUICK_ITEM_BY_ID or {}) do
+      if QUICK_ITEM_KEYS and QUICK_ITEM_KEYS[k] == id then mapped = mapped + 1 end
+    end
+    ok(r, "quick item keys",
+       keys == 10 and mapped == 10 and QUICK_ITEM_KEYS["1"] == "water" and
+       QUICK_ITEM_KEYS["0"] == "fishsoup" and
+       QUICK_ITEM_BY_ID["meal"] == "3",
+       string.format("keys=%d mapped=%d", keys, mapped))
+  end
+
+  -- 关键生存警告：低血指向诊所；饥/渴优先提示可用的数字快捷键
+  do
+    local keepNeeds = { health = needs.health, hunger = needs.hunger,
+                        thirst = needs.thirst, energy = needs.energy }
+    local keepInv = {}
+    for id, c in pairs(inv) do keepInv[id] = c end
+    needs.health, needs.hunger, needs.thirst, needs.energy = 100, 100, 100, 100
+    local calm = #survivalAlertLines()
+    needs.thirst, inv.water = 10, 2
+    local thirstLines = survivalAlertLines()
+    local thirstOk = #thirstLines >= 1 and
+                     thirstLines[1][1]:find("[1]", 1, true) ~= nil
+    needs.thirst, inv.water = 100, nil
+    needs.hunger, inv.canned = 10, 1
+    local hungerLines = survivalAlertLines()
+    local hungerOk = #hungerLines >= 1 and
+                     hungerLines[1][1]:find("[2]", 1, true) ~= nil
+    needs.hunger, inv.canned = 100, nil
+    needs.health = 20
+    local hpLines = survivalAlertLines()
+    local hpOk = #hpLines >= 1 and hpLines[1][1]:find("诊所", 1, true) ~= nil
+    needs.health, needs.hunger, needs.thirst, needs.energy =
+      keepNeeds.health, keepNeeds.hunger, keepNeeds.thirst, keepNeeds.energy
+    for id in pairs(inv) do inv[id] = nil end
+    for id, c in pairs(keepInv) do inv[id] = c end
+    ok(r, "survival alerts",
+       calm == 0 and thirstOk and hungerOk and hpOk,
+       string.format("calm=%d thirst=%s hunger=%s hp=%s", calm,
+                     tostring(thirstOk), tostring(hungerOk), tostring(hpOk)))
   end
 
   -- 帮助面板覆盖新增按键：保养 O / 装甲 A / 小睡 4 / 篝火菜单

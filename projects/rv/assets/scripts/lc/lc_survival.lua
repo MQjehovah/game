@@ -632,11 +632,13 @@ function lowHealthCompassActive(healthValue)
 end
 
 -- 生命垂危提示：指向诊所（停靠可花布料包扎）
-function lowHealthHintText(healthValue)
+-- x/z 可传当前视角位置（步行时传玩家坐标），缺省沿用房车坐标。
+function lowHealthHintText(healthValue, x, z)
   if not lowHealthCompassActive(healthValue) then return nil end
   local nd = (nodeById ~= nil) and nodeById("clinic") or nil
   if nd == nil then return nil end
-  local d = math.sqrt((nd.x - (rv.x or 0)) ^ 2 + (nd.z - (rv.z or 0)) ^ 2)
+  local px, pz = x or rv.x or 0, z or rv.z or 0
+  local d = math.sqrt((nd.x - px) ^ 2 + (nd.z - pz) ^ 2)
   return string.format("生命垂危（%.0f%%）——最近诊所 %s %.0fm，停靠可包扎",
                        healthValue or 0, nd.name, d)
 end
