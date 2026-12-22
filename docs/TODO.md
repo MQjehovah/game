@@ -213,6 +213,10 @@
   单测 881/881、双后端 smoke 0 失败。
 - **2026-12-22 Vulkan 多命令缓冲/稠密句柄**：帧内异步提交取消 mid-frame fence 等待，
   programs/meshes/textures dense 表；Vulkan RV bench avg 24.6ms、GPU scene 9.45ms。
+- **2026-12-22 音频实时总线音量 + Profiler 32 槽**：混音回调按当前 bus/master 重算 voice
+  增益与空间声像；`SetBusVolume` 对已在播声音立即生效；单测 884/884。
+- **2026-12-22 网络 delta 快照（B13）**：协议 v8 `MsgSnapshotDelta`，服务端基线管理
+  + 完整/分片回退，客户端合并；`--delta-snapshots` 开关；单测 884/884。
 
 ---
 

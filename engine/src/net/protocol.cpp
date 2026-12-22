@@ -25,6 +25,7 @@ MsgType TypeOf(const Payload& p) {
         case 11: return MsgType::CharList;
         case 12: return MsgType::Rpc;
         case 13: return MsgType::AuthChallenge;
+        case 14: return MsgType::SnapshotDelta;
         default: return MsgType::CharList;
     }
 }
@@ -204,6 +205,86 @@ core::Result<MsgSnapshot> MsgSnapshot::Read(core::Deserializer& d) {
         m.entities.push_back(e.Value());
     }
     return core::Result<MsgSnapshot>::Ok(std::move(m));
+}
+
+namespace {
+void WriteSnapshotEntities(core::Serializer& s, const std::vector<SnapshotEntity>& entities) {
+    s.WriteU32(static_cast<uint32_t>(entities.size()));
+    uint64_t prevId = 0;
+    for (const SnapshotEntity& e : entities) {
+        const uint64_t idDelta = e.id - prevId;
+        prevId = e.id;
+        WriteVarint(s, ZigZagEncode(static_cast<int64_t>(idDelta)));
+        WriteVarint(s, ZigZagEncode(QuantizeRange(e.x, kPosScale)));
+        WriteVarint(s, ZigZagEncode(QuantizeRange(e.y, kPosScale)));
+        WriteVarint(s, ZigZagEncode(QuantizeRange(e.z, kPosScale)));
+        WriteVarint(s, ZigZagEncode(QuantizeRange(e.yaw, kYawScale)));
+    }
+}
+
+core::Result<std::vector<SnapshotEntity>> ReadSnapshotEntities(core::Deserializer& d,
+                                                               const char* label) {
+    std::vector<SnapshotEntity> out;
+    core::Result<uint32_t> count = d.ReadU32();
+    if (!count.Ok())
+        return core::Result<std::vector<SnapshotEntity>>::Err(
+            std::string("net: ") + label + " count truncated");
+    if (count.Value() > kMaxSnapshotEntities)
+        return core::Result<std::vector<SnapshotEntity>>::Err(
+            std::string("net: ") + label + " count " + std::to_string(count.Value()) +
+            " exceeds limit " + std::to_string(kMaxSnapshotEntities));
+    out.reserve(count.Value());
+    uint64_t prevId = 0;
+    for (uint32_t i = 0; i < count.Value(); ++i) {
+        core::Result<SnapshotEntity> e = ReadEntity(d, prevId);
+        if (!e.Ok()) return core::Result<std::vector<SnapshotEntity>>::Err(e.Error());
+        out.push_back(e.Value());
+    }
+    return core::Result<std::vector<SnapshotEntity>>::Ok(std::move(out));
+}
+} // namespace
+
+void MsgSnapshotDelta::Write(core::Serializer& s) const {
+    s.WriteU32(tick);
+    s.WriteU32(baseTick);
+    s.WriteU32(static_cast<uint32_t>(removedIds.size()));
+    uint64_t prevId = 0;
+    for (uint64_t id : removedIds) {
+        const uint64_t idDelta = id - prevId;
+        prevId = id;
+        WriteVarint(s, ZigZagEncode(static_cast<int64_t>(idDelta)));
+    }
+    WriteSnapshotEntities(s, entities);
+}
+
+core::Result<MsgSnapshotDelta> MsgSnapshotDelta::Read(core::Deserializer& d) {
+    MsgSnapshotDelta m;
+    core::Result<uint32_t> tick = d.ReadU32();
+    if (!tick.Ok()) return core::Result<MsgSnapshotDelta>::Err("net: delta tick truncated");
+    m.tick = tick.Value();
+    core::Result<uint32_t> baseTick = d.ReadU32();
+    if (!baseTick.Ok())
+        return core::Result<MsgSnapshotDelta>::Err("net: delta baseTick truncated");
+    m.baseTick = baseTick.Value();
+    core::Result<uint32_t> removedCount = d.ReadU32();
+    if (!removedCount.Ok())
+        return core::Result<MsgSnapshotDelta>::Err("net: delta removed count truncated");
+    if (removedCount.Value() > kMaxSnapshotEntities)
+        return core::Result<MsgSnapshotDelta>::Err(
+            "net: delta removed count exceeds limit");
+    m.removedIds.reserve(removedCount.Value());
+    uint64_t prevId = 0;
+    for (uint32_t i = 0; i < removedCount.Value(); ++i) {
+        core::Result<uint64_t> delta = ReadVarint(d);
+        if (!delta.Ok()) return core::Result<MsgSnapshotDelta>::Err(delta.Error());
+        prevId += static_cast<uint64_t>(ZigZagDecode(delta.Value()));
+        m.removedIds.push_back(prevId);
+    }
+    core::Result<std::vector<SnapshotEntity>> entities =
+        ReadSnapshotEntities(d, "delta entity");
+    if (!entities.Ok()) return core::Result<MsgSnapshotDelta>::Err(entities.Error());
+    m.entities = std::move(entities.Value());
+    return core::Result<MsgSnapshotDelta>::Ok(std::move(m));
 }
 
 void MsgSpawn::Write(core::Serializer& s) const {
@@ -545,6 +626,12 @@ core::Result<DecodedMessage> MessageCodec::Decode(const uint8_t* data, size_t si
         }
         case MsgType::AuthChallenge: {
             core::Result<MsgAuthChallenge> m = MsgAuthChallenge::Read(d);
+            if (!m.Ok()) return core::Result<DecodedMessage>::Err(m.Error());
+            out.payload = std::move(m.Value());
+            break;
+        }
+        case MsgType::SnapshotDelta: {
+            core::Result<MsgSnapshotDelta> m = MsgSnapshotDelta::Read(d);
             if (!m.Ok()) return core::Result<DecodedMessage>::Err(m.Error());
             out.payload = std::move(m.Value());
             break;

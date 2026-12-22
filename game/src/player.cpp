@@ -936,6 +936,12 @@ void PlayerApp::OnClientMessage(const net::DecodedMessage& msg) {
             ++snapshotsReceived_;
             break;
         }
+        case net::MsgType::SnapshotDelta: {
+            const net::MsgSnapshotDelta& d = std::get<net::MsgSnapshotDelta>(msg.payload);
+            sync_.OnSnapshotDelta(d);
+            ++snapshotsReceived_;
+            break;
+        }
         case net::MsgType::Despawn:
             sync_.OnDespawn(std::get<net::MsgDespawn>(msg.payload).entityId);
             break;

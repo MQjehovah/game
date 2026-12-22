@@ -48,7 +48,8 @@ std::vector<uint8_t> EncodeBody(const T& msg) {
 // v3 -> v4: added MsgRpc (P2-4 production RPC: named call + JSON args).
 // v5 -> v6: MsgLogin auth fields + MsgAuthChallenge (D3 HMAC challenge-response).
 // v6 -> v7: quantized variable-length snapshot entities (B13 bandwidth).
-inline constexpr uint8_t kProtocolVersion = 7; // v7: quantized snapshots
+// v7 -> v8: MsgSnapshotDelta (changed/removed entities against a base tick).
+inline constexpr uint8_t kProtocolVersion = 8; // v8: delta snapshots
 
 // Hard caps applied on decode to hostile input. Strings longer than
 // kMaxStringBytes and snapshots with more than kMaxSnapshotEntities entries
@@ -79,6 +80,7 @@ enum class MsgType : uint8_t {
     CharList = 12,
     Rpc = 13,
     AuthChallenge = 14,
+    SnapshotDelta = 15,
 };
 
 // Logical header of a decoded frame. The magic + CRC halves of the wire header
@@ -135,6 +137,19 @@ struct MsgSnapshot {
     std::vector<SnapshotEntity> entities;
     void Write(core::Serializer& s) const;
     static core::Result<MsgSnapshot> Read(core::Deserializer& d);
+};
+
+// B13 delta snapshot: only entities that changed since baseTick plus ids that
+// left the interest set. Sent over the reliable channel so the client can rely
+// on having the base snapshot; if a delta would exceed the frame cap the
+// server falls back to a full (fragmented) MsgSnapshot.
+struct MsgSnapshotDelta {
+    uint32_t tick = 0;
+    uint32_t baseTick = 0;
+    std::vector<uint64_t> removedIds;
+    std::vector<SnapshotEntity> entities; // changed or new entity states
+    void Write(core::Serializer& s) const;
+    static core::Result<MsgSnapshotDelta> Read(core::Deserializer& d);
 };
 
 // Spawn an entity of a given kind at a position.
@@ -247,7 +262,8 @@ struct MsgRpc {
 // Type-erased payload of any message; alternative order matches MsgType ids.
 using Payload = std::variant<MsgJoin, MsgWelcome, MsgInput, MsgSnapshot, MsgSpawn,
                              MsgDespawn, MsgPing, MsgPong, MsgAck, MsgLogin,
-                             MsgLoginOk, MsgCharList, MsgRpc, MsgAuthChallenge>;
+                             MsgLoginOk, MsgCharList, MsgRpc, MsgAuthChallenge,
+                             MsgSnapshotDelta>;
 
 // A fully decoded and validated frame.
 struct DecodedMessage {

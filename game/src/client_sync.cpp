@@ -77,6 +77,30 @@ void ClientSync::OnSnapshot(const net::MsgSnapshot& snap) {
     for (const net::SnapshotEntity& e : snap.entities) despawned_.erase(e.id);
 }
 
+void ClientSync::OnSnapshotDelta(const net::MsgSnapshotDelta& delta) {
+    const net::MsgSnapshot* base = nullptr;
+    for (auto it = snapshots_.rbegin(); it != snapshots_.rend(); ++it) {
+        if (it->tick == delta.baseTick) {
+            base = &*it;
+            break;
+        }
+    }
+    if (!base) return; // base evicted / missing: wait for the next full snapshot
+    std::set<uint64_t> removed(delta.removedIds.begin(), delta.removedIds.end());
+    std::set<uint64_t> changed;
+    for (const net::SnapshotEntity& e : delta.entities) changed.insert(e.id);
+    net::MsgSnapshot merged;
+    merged.tick = delta.tick;
+    merged.entities.reserve(base->entities.size() + delta.entities.size());
+    for (const net::SnapshotEntity& e : base->entities) {
+        if (removed.count(e.id) != 0 || changed.count(e.id) != 0) continue;
+        merged.entities.push_back(e);
+    }
+    for (const net::SnapshotEntity& e : delta.entities) merged.entities.push_back(e);
+    merged.entityCount = static_cast<uint32_t>(merged.entities.size());
+    OnSnapshot(merged);
+}
+
 void ClientSync::OnDespawn(uint64_t entityId) { despawned_.insert(entityId); }
 
 core::Result<InterpolatedEntity> ClientSync::Sample(uint64_t entityId,

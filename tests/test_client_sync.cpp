@@ -220,6 +220,48 @@ double ServerControlledZ(LoopbackDriver& c) {
 // Pure interpolation / reconciliation math
 // ---------------------------------------------------------------------------
 
+TEST(ClientSyncDeltaMergesBase) {
+    client::ClientSync sync;
+    net::MsgSnapshot base;
+    base.tick = 10;
+    base.entityCount = 2;
+    base.entities = {{1ull, 1.0f, 0.0f, 0.0f, 0.0f}, {2ull, 2.0f, 0.0f, 0.0f, 0.0f}};
+    sync.OnSnapshot(base);
+
+    net::MsgSnapshotDelta delta;
+    delta.baseTick = 10;
+    delta.tick = 12;
+    delta.removedIds = {2ull};
+    delta.entities = {{1ull, 5.0f, 0.0f, 0.0f, 0.5f}, {3ull, 3.0f, 0.0f, 0.0f, 0.0f}};
+    sync.OnSnapshotDelta(delta);
+
+    const net::MsgSnapshot* latest = sync.Latest();
+    CHECK(latest != nullptr);
+    if (!latest) return;
+    CHECK_EQ(latest->tick, 12u);
+    CHECK_EQ(latest->entities.size(), 2u);
+    bool has1 = false, has2 = false, has3 = false;
+    for (const net::SnapshotEntity& e : latest->entities) {
+        if (e.id == 1ull) {
+            has1 = true;
+            CHECK_NEAR(e.x, 5.0f, 1e-4f);
+        }
+        if (e.id == 2ull) has2 = true;
+        if (e.id == 3ull) has3 = true;
+    }
+    CHECK(has1);
+    CHECK(!has2);
+    CHECK(has3);
+
+    // Delta against an evicted/unknown base is ignored.
+    net::MsgSnapshotDelta orphan;
+    orphan.baseTick = 999;
+    orphan.tick = 14;
+    orphan.entities = {{4ull, 0.0f, 0.0f, 0.0f, 0.0f}};
+    sync.OnSnapshotDelta(orphan);
+    CHECK_EQ(sync.Latest()->tick, 12u);
+}
+
 TEST(ClientSyncInterpolatesBetweenSnapshots) {
     client::ClientSync sync;
     const uint64_t key = Key(1, 1);

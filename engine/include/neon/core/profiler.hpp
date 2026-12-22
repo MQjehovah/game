@@ -14,7 +14,7 @@ namespace neon::core {
 // is what crash reports dump ("the last 5 seconds").
 class Profiler {
 public:
-    static constexpr int kMaxSlots = 16;
+    static constexpr int kMaxSlots = 32;
     static constexpr size_t kRingCapacity = 512;
 
     struct Slot {

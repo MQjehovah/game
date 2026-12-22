@@ -102,6 +102,7 @@ struct LoopbackClient {
     std::vector<net::MsgCharList> charLists;
     size_t pongs = 0;
     std::vector<net::MsgSnapshot> snapshots;
+    size_t deltaSnapshots = 0;
     std::vector<uint64_t> despawned;
     std::vector<net::MsgRpc> rpcs;  // P2-4: received RPC messages
     // B13: in-progress snapshot fragmentation reassembly (mirrors ClientSync).
@@ -175,6 +176,23 @@ struct LoopbackClient {
                 }
             } else {
                 snapshots.push_back(std::move(snap));
+            }
+        } else if (m.header.msgId == static_cast<uint8_t>(net::MsgType::SnapshotDelta)) {
+            ++deltaSnapshots;
+            const net::MsgSnapshotDelta& d = std::get<net::MsgSnapshotDelta>(m.payload);
+            if (!snapshots.empty() && snapshots.back().tick == d.baseTick) {
+                std::set<uint64_t> removed(d.removedIds.begin(), d.removedIds.end());
+                std::set<uint64_t> changed;
+                for (const net::SnapshotEntity& e : d.entities) changed.insert(e.id);
+                net::MsgSnapshot merged;
+                merged.tick = d.tick;
+                for (const net::SnapshotEntity& e : snapshots.back().entities) {
+                    if (removed.count(e.id) != 0 || changed.count(e.id) != 0) continue;
+                    merged.entities.push_back(e);
+                }
+                for (const net::SnapshotEntity& e : d.entities) merged.entities.push_back(e);
+                merged.entityCount = static_cast<uint32_t>(merged.entities.size());
+                snapshots.push_back(std::move(merged));
             }
         } else if (m.header.msgId == static_cast<uint8_t>(net::MsgType::Despawn)) {
             despawned.push_back(std::get<net::MsgDespawn>(m.payload).entityId);
@@ -1076,6 +1094,45 @@ TEST(ServerAntiCheatInputFloodBans) {
         c2.Pump(now);
     }
     CHECK(!c2.welcomed);
+    server.Shutdown();
+}
+
+// B13: reliable delta snapshots send only changed entities after the first
+// full snapshot; the client reconstructs the same full state stream.
+TEST(ServerDeltaSnapshotsReconstructState) {
+    test::TempDir tmp;
+    WriteSceneFixture(tmp.Str());
+    server::GameServer::Config cfg = SceneCfg(tmp.Str(), 4242);
+    cfg.deltaSnapshots = true;
+    server::GameServer server;
+    CHECK(server.Start(cfg));
+
+    LoopbackClient client;
+    client.BindAndPeer(server.Port());
+    uint64_t now = 0;
+    auto stepBoth = [&]() {
+        now += 17;
+        server.Step(now);
+        client.Pump(now);
+    };
+    client.SendJoin("delta_tester", 2);
+    for (int i = 0; i < 200 && !client.welcomed; ++i) stepBoth();
+    CHECK(client.welcomed);
+    client.SendInput(1, 0, 0.0f, 1.0f);
+    for (int i = 0; i < 40; ++i) stepBoth();
+
+    CHECK(client.deltaSnapshots > 0);
+    CHECK(!client.snapshots.empty());
+    bool moved = false;
+    if (!client.snapshots.empty()) {
+        const net::MsgSnapshot& last = client.snapshots.back();
+        for (const net::SnapshotEntity& e : last.entities)
+            if (e.z > 0.5f) moved = true;
+    }
+    CHECK(moved);
+    // Merged snapshots remain strictly ascending by tick.
+    for (size_t i = 1; i < client.snapshots.size(); ++i)
+        CHECK(client.snapshots[i].tick > client.snapshots[i - 1].tick);
     server.Shutdown();
 }
 

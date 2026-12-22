@@ -85,6 +85,9 @@ public:
     // Buffers a server snapshot (drops stale/duplicate ticks, evicts the
     // oldest beyond Config::maxSnapshots) and advances the render window.
     void OnSnapshot(const net::MsgSnapshot& snap);
+    // Applies a delta against a buffered base snapshot and buffers the merged
+    // full state; deltas whose base tick is no longer buffered are ignored.
+    void OnSnapshotDelta(const net::MsgSnapshotDelta& delta);
     // Marks an entity despawned: Sample() then returns Err until the entity
     // reappears in a later snapshot.
     void OnDespawn(uint64_t entityId);

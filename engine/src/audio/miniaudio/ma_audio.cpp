@@ -177,10 +177,10 @@ private:
         voice.owned = sound.samples;
         voice.samples = voice.owned.data();
         voice.sampleCount = voice.owned.size();
-        const float busMaster = busGains_[static_cast<size_t>(bus)] *
-                                busGains_[static_cast<size_t>(AudioBus::Master)];
-        voice.volume = gain * busMaster;
-        voice.baseVolume = volume * sound.volume * busMaster;
+        voice.baseVolume = volume * sound.volume;
+        voice.busIndex = static_cast<uint8_t>(bus);
+        voice.volume = gain * busGains_[static_cast<size_t>(bus)] *
+                       busGains_[static_cast<size_t>(AudioBus::Master)];
         voice.loop = sound.loop;
         voice.pan = pan;
         voice.music = bus == AudioBus::Music;
@@ -215,20 +215,26 @@ private:
             static_cast<int16_t*>(output), frameCount);
     }
 
-    void UpdateSpatialVoicesLocked() {
+    void UpdateVoiceMixLocked() {
+        const float master = busGains_[static_cast<size_t>(AudioBus::Master)];
         for (MixVoice& voice : voices_) {
-            if (!voice.spatial) continue;
-            const audio::SpatialMix mix =
-                ComputeSpatialMix({voice.spatialX, voice.spatialY, voice.spatialZ},
-                                  listenerPos_, listenerForward_);
-            voice.volume = voice.baseVolume * mix.gain;
-            voice.pan = mix.pan;
+            float gain = voice.baseVolume;
+            if (voice.spatial) {
+                const audio::SpatialMix mix =
+                    ComputeSpatialMix({voice.spatialX, voice.spatialY, voice.spatialZ},
+                                      listenerPos_, listenerForward_);
+                gain *= mix.gain;
+                voice.pan = mix.pan;
+            }
+            const size_t bus =
+                voice.busIndex < 3 ? static_cast<size_t>(voice.busIndex) : 1u;
+            voice.volume = gain * busGains_[bus] * master;
         }
     }
 
     void Mix(int16_t* out, ma_uint32 frameCount) {
         ma_spinlock_lock(&lock_);
-        UpdateSpatialVoicesLocked();
+        UpdateVoiceMixLocked();
         MixVoicesStereo(voices_.data(), voices_.size(), out, frameCount);
         if (streamActive_) MixStreamLocked(out, frameCount);
         masterEffectProcessor_.Process(out, frameCount, masterEffect_);

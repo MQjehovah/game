@@ -1290,6 +1290,52 @@ void GameServer::BroadcastSnapshot(Match& m) {
             maxPayload > kSnapshotHeaderBytes ? (maxPayload - kSnapshotHeaderBytes) / kEntityBytes
                                               : 1;
         const size_t totalEntities = snap.entities.size();
+        auto commitBaseline = [&c, &snap]() {
+            c.lastSentState.clear();
+            c.lastSentState.reserve(snap.entities.size());
+            for (const net::SnapshotEntity& e : snap.entities) c.lastSentState[e.id] = e;
+            c.lastSentSnapshotTick = snap.tick;
+        };
+        // B13: reliable delta snapshot against the last state the client holds.
+        if (cfg_.deltaSnapshots && !cfg_.unreliableSnapshots &&
+            c.lastSentSnapshotTick != 0 && !c.lastSentState.empty()) {
+            net::MsgSnapshotDelta delta;
+            delta.tick = snap.tick;
+            delta.baseTick = c.lastSentSnapshotTick;
+            for (const net::SnapshotEntity& e : snap.entities) {
+                const auto prev = c.lastSentState.find(e.id);
+                const bool changed =
+                    prev == c.lastSentState.end() || prev->second.x != e.x ||
+                    prev->second.y != e.y || prev->second.z != e.z ||
+                    prev->second.yaw != e.yaw;
+                if (changed) delta.entities.push_back(e);
+            }
+            for (const auto& kv : c.lastSentState) {
+                const bool stillPresent =
+                    std::any_of(snap.entities.begin(), snap.entities.end(),
+                                [&](const net::SnapshotEntity& e) { return e.id == kv.first; });
+                if (!stillPresent) delta.removedIds.push_back(kv.first);
+            }
+            std::sort(delta.removedIds.begin(), delta.removedIds.end());
+            const std::vector<uint8_t> deltaBody = net::EncodeBody(delta);
+            if (deltaBody.size() + 15 <= c.chan.Config().maxFrameBytes) {
+                core::Status st = c.chan.Send(static_cast<uint8_t>(net::MsgType::SnapshotDelta),
+                                              deltaBody);
+                if (!st.Ok()) {
+                    ++m.snapshotDrops;
+                    if (++c.dropLogCount % 60 == 1)
+                        NEON_LOG_CAT(core::LogCategory::Net, core::LogLevel::Debug,
+                                     "server: delta snapshot to client %llu deferred (%s)",
+                                     static_cast<unsigned long long>(c.clientId),
+                                     st.Error().c_str());
+                    continue;
+                }
+                c.lastSnapshotTick = snap.tick;
+                commitBaseline();
+                continue;
+            }
+            // Too large for one reliable frame: fall through to the full path.
+        }
         if (totalEntities <= maxEntitiesPerPart) {
             const std::vector<uint8_t> body = net::EncodeBody(snap);
             const size_t frameBytes = body.size() + 15;
@@ -1311,7 +1357,10 @@ void GameServer::BroadcastSnapshot(Match& m) {
                     pkt.insert(pkt.end(), frame.Value().begin(), frame.Value().end());
                     if (sock_.SetPeer(c.addr).Ok()) {
                         core::Result<size_t> sr = sock_.Send(pkt.data(), pkt.size());
-                        if (sr.Ok() && sr.Value() > 0) c.lastSnapshotTick = snap.tick;
+                        if (sr.Ok() && sr.Value() > 0) {
+                            c.lastSnapshotTick = snap.tick;
+                            commitBaseline();
+                        }
                     }
                 }
                 continue;
@@ -1329,6 +1378,7 @@ void GameServer::BroadcastSnapshot(Match& m) {
                                      st.Error().c_str());
                 } else {
                     c.lastSnapshotTick = snap.tick;
+                    commitBaseline();
                 }
                 continue;
             }
@@ -1336,6 +1386,7 @@ void GameServer::BroadcastSnapshot(Match& m) {
         // Fragmentation path: split the entities into N parts, each under the
         // frame cap.
         {
+            bool allPartsSent = true;
             const uint32_t partCount = static_cast<uint32_t>(
                 (totalEntities + maxEntitiesPerPart - 1) / maxEntitiesPerPart);
             for (uint32_t p = 0; p < partCount; ++p) {
@@ -1359,10 +1410,12 @@ void GameServer::BroadcastSnapshot(Match& m) {
                                      p + 1, partCount,
                                      static_cast<unsigned long long>(c.clientId),
                                      st.Error().c_str());
+                    allPartsSent = false;
                     break; // window full: stop emitting parts this tick
                 }
             }
             c.lastSnapshotTick = snap.tick;
+            if (allPartsSent) commitBaseline();
             continue;
         }
     }

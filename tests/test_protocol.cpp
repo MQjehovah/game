@@ -144,6 +144,36 @@ TEST(ProtocolSnapshotQuantizedCompact) {
     }
 }
 
+TEST(ProtocolSnapshotDeltaRoundTrip) {
+    net::MessageCodec codec;
+    net::MsgSnapshotDelta in;
+    in.tick = 120u;
+    in.baseTick = 118u;
+    in.removedIds = {7ull, 1000ull};
+    in.entities = {{0x1111111111111111ull, 1.5f, -2.5f, 3.25f, 0.75f},
+                   {0x2222222222222222ull, 0.0f, 0.0f, 0.0f, 0.0f}};
+    core::Result<std::vector<uint8_t>> enc =
+        codec.Encode(net::MsgType::SnapshotDelta, 2, in);
+    CHECK(enc.Ok());
+    core::Result<net::DecodedMessage> dec = codec.Decode(enc.Value());
+    CHECK(dec.Ok());
+    CHECK_EQ(dec.Value().header.msgId, static_cast<uint8_t>(net::MsgType::SnapshotDelta));
+    CHECK(Holds<net::MsgSnapshotDelta>(dec.Value()));
+    const net::MsgSnapshotDelta& out = std::get<net::MsgSnapshotDelta>(dec.Value().payload);
+    CHECK_EQ(out.tick, in.tick);
+    CHECK_EQ(out.baseTick, in.baseTick);
+    CHECK_EQ(out.removedIds.size(), 2u);
+    CHECK_EQ(out.removedIds[0], 7ull);
+    CHECK_EQ(out.removedIds[1], 1000ull);
+    CHECK_EQ(out.entities.size(), 2u);
+    for (size_t i = 0; i < in.entities.size(); ++i) {
+        CHECK_EQ(out.entities[i].id, in.entities[i].id);
+        CHECK_NEAR(out.entities[i].x, in.entities[i].x, 1e-5);
+        CHECK_NEAR(out.entities[i].z, in.entities[i].z, 1e-5);
+        CHECK_NEAR(out.entities[i].yaw, in.entities[i].yaw, 1e-5);
+    }
+}
+
 TEST(ProtocolEmptySnapshot) {
     net::MessageCodec codec;
     net::MsgSnapshot in;
@@ -334,6 +364,7 @@ TEST(ProtocolEnumVariantConsistency) {
         {net::MsgType::LoginOk, net::MsgLoginOk{12u, 13u}, 11},
         {net::MsgType::CharList, net::MsgCharList{}, 12},
         {net::MsgType::AuthChallenge, net::MsgAuthChallenge{14u}, 14},
+        {net::MsgType::SnapshotDelta, net::MsgSnapshotDelta{}, 15},
     };
     for (const Entry& e : entries) {
         core::Result<std::vector<uint8_t>> enc = codec.Encode(e.type, 0, e.payload);

@@ -43,6 +43,7 @@ void PrintUsage(const char* prog) {
         "                'custom' (deterministic sphere/AABB solver)\n"
         "  --loopback    bind 127.0.0.1 instead of 0.0.0.0\n"
         "  --auth-secret S  require HMAC login challenge-response with secret S\n"
+        "  --delta-snapshots  send reliable delta snapshots (changed entities only)\n"
         "  --help        show this help\n",
         prog);
 }
@@ -83,6 +84,7 @@ int main(int argc, char** argv) {
     std::string scenePath;
     std::string scriptsDir;
     int ticksLimit = 0;
+    bool deltaSnapshots = false;
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -123,6 +125,8 @@ int main(int argc, char** argv) {
         } else if (arg == "--auth-secret") {
             const char* v = value("--auth-secret");
             if (v) cfg.authSecret = v;
+        } else if (arg == "--delta-snapshots") {
+            deltaSnapshots = true;
         } else {
             std::printf("error: unknown option '%s'\n", arg.c_str());
             PrintUsage(argv[0]);
@@ -136,7 +140,10 @@ int main(int argc, char** argv) {
         return 2;
     }
     cfg.sceneJsonPath = scenePath; // loose: file path; pack: virtual path ("" ok)
-    cfg.unreliableSnapshots = true; // MOBA: snapshots off the reliable window
+    // MOBA default: snapshots off the reliable window. --delta-snapshots opts
+    // into reliable deltas instead (requires in-order delivery for baselines).
+    cfg.deltaSnapshots = deltaSnapshots;
+    cfg.unreliableSnapshots = !deltaSnapshots;
     if (cfg.packPath.empty() && scriptsDir.empty()) scriptsDir = ScriptBaseForLooseScene(scenePath);
     cfg.scriptBaseDir = scriptsDir;
 

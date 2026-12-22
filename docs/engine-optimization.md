@@ -125,6 +125,27 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.3g 本轮新增：网络 delta 快照（B13，协议 v8）
+
+- 协议 v8 新增 `MsgSnapshotDelta{tick, baseTick, removedIds, entities}`：只发自
+  `baseTick` 以来变化/新增的实体与离开兴趣集的 id（沿用实体量化 varint 编码）。
+- 服务端 `Config::deltaSnapshots`（CLI `--delta-snapshots`，可靠快照模式下生效）为每个
+  客户端维护 `lastSentState/lastSentSnapshotTick` 基线：首帧/基线缺失/超帧上限时回退
+  完整（可分片）`MsgSnapshot`；只有发送成功/所有分片发送成功才推进基线，发送窗口满时
+  不推进，保证重传/丢包下一条 delta 的基线仍与客户端一致。
+- 客户端 `ClientSync::OnSnapshotDelta` 在已缓冲快照中找到 `baseTick` 合并 removed/
+  changed 后按原 `OnSnapshot` 路径入队（过期/缺失基线直接忽略等待完整快照）；
+  Player 消息分发与 `snapshotsReceived_` 计数接入。
+- 新增协议往返、ClientSync 合并、服务端端到端 delta 三项单测：单测 884/884。
+
+### 2.3f 本轮新增：音频总线音量实时生效 + Profiler 槽位扩展
+
+- `MixVoice` 记录 busIndex 与 baseVolume（不含总线/主音量），`MiniAudioBackend`
+  在每个混音回调 `UpdateVoiceMixLocked` 统一重算所有 voice 的 bus/master gain 及
+  3D 距离/声像：运行中调用 `SetBusVolume` 会立即影响已在播放的 SFX/音乐/3D 音效。
+- `Profiler::kMaxSlots` 16 → 32，避免新增 draw/post scope 在繁忙帧被丢弃。
+- 构建与全量单测通过（881/881，随后 delta 批次 884/884）。
+
 ### 2.3e 本轮新增：Vulkan 多命令缓冲异步提交 + 稠密句柄表
 
 - 每帧分配 96 个 command buffer + 对应 fence：目标切换时 `BindTarget` 结束当前

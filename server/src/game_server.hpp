@@ -117,6 +117,11 @@ public:
         // the data/ack window deadlock that drops slow clients. Off by default
         // so unit tests keep the deterministic reliable stream.
         bool unreliableSnapshots = false;
+        // B13: reliable delta snapshots (changed/removed entities against the
+        // client's last acknowledged-in-order snapshot). Only effective when
+        // unreliableSnapshots is false; oversized deltas fall back to full or
+        // fragmented MsgSnapshot.
+        bool deltaSnapshots = false;
         int maxClients = 64;
         // P2-4 anti-cheat: max inputs per second per client, and how many
         // violations before the client is kicked + banned.
@@ -187,6 +192,9 @@ private:
         std::string name;  // P2-4: display name (used for name-based bans)
         uint64_t lastSeenMs = 0;
         uint64_t lastSnapshotTick = 0; // B13: last snapshot tick actually sent
+        // B13 delta baseline: entity states the client is known to hold.
+        std::unordered_map<uint64_t, net::SnapshotEntity> lastSentState;
+        uint32_t lastSentSnapshotTick = 0;
         uint64_t rttMs = 0; // G3-4: last measured round-trip (ping), for lag comp
         net::MsgInput lastInput;
         NetInput input; // per-client input state fed by THIS client's MsgInput
