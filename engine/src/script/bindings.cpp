@@ -549,6 +549,91 @@ Value NativeDrawSprite(IScriptHost& host, void* user) {
     return Value::Nil();
 }
 
+// DrawSpriteUV(path, x,y,w,h, u0,v0,u1,v1, r,g,b,a): cropped textured quad
+// (UVs are normalized with v growing downward from the image's top row).
+Value NativeDrawSpriteUV(IScriptHost& host, void* user) {
+    auto* ctx = static_cast<ScriptContext*>(user);
+    if (!ctx || !ctx->draw2d) return Value::Nil();
+    auto num = [&](int i, float def) {
+        return host.GetArg(i).type == Value::Type::Number
+                   ? static_cast<float>(host.GetArg(i).number)
+                   : def;
+    };
+    Draw2DCmd c;
+    c.kind = Draw2DCmd::Kind::SpriteUV;
+    const std::string path = StringArg(host, 0);
+    if (ctx->loadTexture) c.texture = ctx->loadTexture(path);
+    c.x = num(1, 0.0f); c.y = num(2, 0.0f);
+    c.w = num(3, 16.0f); c.h = num(4, 16.0f);
+    c.u0 = num(5, 0.0f); c.v0 = num(6, 0.0f);
+    c.u1 = num(7, 1.0f); c.v1 = num(8, 1.0f);
+    c.r = num(9, 1.0f); c.g = num(10, 1.0f); c.b = num(11, 1.0f); c.a = num(12, 1.0f);
+    ctx->draw2d->push_back(std::move(c));
+    return Value::Nil();
+}
+
+// DrawSpriteRounded(path, x,y,w,h, radius, r,g,b,a): rounded-rect clipped sprite.
+Value NativeDrawSpriteRounded(IScriptHost& host, void* user) {
+    auto* ctx = static_cast<ScriptContext*>(user);
+    if (!ctx || !ctx->draw2d) return Value::Nil();
+    auto num = [&](int i, float def) {
+        return host.GetArg(i).type == Value::Type::Number
+                   ? static_cast<float>(host.GetArg(i).number)
+                   : def;
+    };
+    Draw2DCmd c;
+    c.kind = Draw2DCmd::Kind::SpriteRounded;
+    const std::string path = StringArg(host, 0);
+    if (ctx->loadTexture) c.texture = ctx->loadTexture(path);
+    c.x = num(1, 0.0f); c.y = num(2, 0.0f);
+    c.w = num(3, 16.0f); c.h = num(4, 16.0f);
+    c.radius = num(5, 4.0f);
+    c.r = num(6, 1.0f); c.g = num(7, 1.0f); c.b = num(8, 1.0f); c.a = num(9, 1.0f);
+    ctx->draw2d->push_back(std::move(c));
+    return Value::Nil();
+}
+
+// DrawSpriteCircle(path, x,y,w,h, r,g,b,a): circular-clipped sprite (portrait).
+Value NativeDrawSpriteCircle(IScriptHost& host, void* user) {
+    auto* ctx = static_cast<ScriptContext*>(user);
+    if (!ctx || !ctx->draw2d) return Value::Nil();
+    auto num = [&](int i, float def) {
+        return host.GetArg(i).type == Value::Type::Number
+                   ? static_cast<float>(host.GetArg(i).number)
+                   : def;
+    };
+    Draw2DCmd c;
+    c.kind = Draw2DCmd::Kind::SpriteCircle;
+    const std::string path = StringArg(host, 0);
+    if (ctx->loadTexture) c.texture = ctx->loadTexture(path);
+    c.x = num(1, 0.0f); c.y = num(2, 0.0f);
+    c.w = num(3, 16.0f); c.h = num(4, 16.0f);
+    c.r = num(5, 1.0f); c.g = num(6, 1.0f); c.b = num(7, 1.0f); c.a = num(8, 1.0f);
+    ctx->draw2d->push_back(std::move(c));
+    return Value::Nil();
+}
+
+// DrawRingArc(cx,cy,radius,thickness,startDeg,endDeg, r,g,b,a): ring arc.
+Value NativeDrawRingArc(IScriptHost& host, void* user) {
+    auto* ctx = static_cast<ScriptContext*>(user);
+    if (!ctx || !ctx->draw2d) return Value::Nil();
+    auto num = [&](int i, float def) {
+        return host.GetArg(i).type == Value::Type::Number
+                   ? static_cast<float>(host.GetArg(i).number)
+                   : def;
+    };
+    Draw2DCmd c;
+    c.kind = Draw2DCmd::Kind::RingArc;
+    c.x = num(0, 0.0f); c.y = num(1, 0.0f);
+    c.w = num(2, 10.0f);
+    c.thickness = num(3, 2.0f);
+    c.angle0 = num(4, 0.0f);
+    c.angle1 = num(5, 360.0f);
+    c.r = num(6, 1.0f); c.g = num(7, 1.0f); c.b = num(8, 1.0f); c.a = num(9, 1.0f);
+    ctx->draw2d->push_back(std::move(c));
+    return Value::Nil();
+}
+
 // DrawLine(x0,y0,x1,y1,thickness, r,g,b,a): crisp 2D line (design units).
 Value NativeDrawLine(IScriptHost& host, void* user) {
     auto* ctx = static_cast<ScriptContext*>(user);
@@ -2709,6 +2794,10 @@ void RegisterEngineBindings(IScriptHost& host, ScriptContext& ctx) {
     host.Register("DrawRoundedRect", &NativeDrawRoundedRect, &ctx);
     host.Register("DrawRoundedRectOutline", &NativeDrawRoundedRectOutline, &ctx);
     host.Register("DrawSprite", &NativeDrawSprite, &ctx);
+    host.Register("DrawSpriteUV", &NativeDrawSpriteUV, &ctx);
+    host.Register("DrawSpriteRounded", &NativeDrawSpriteRounded, &ctx);
+    host.Register("DrawSpriteCircle", &NativeDrawSpriteCircle, &ctx);
+    host.Register("DrawRingArc", &NativeDrawRingArc, &ctx);
     host.Register("DrawLine", &NativeDrawLine, &ctx);
     host.Register("DrawCircle", &NativeDrawCircle, &ctx);
     host.Register("DrawTri", &NativeDrawTri, &ctx);

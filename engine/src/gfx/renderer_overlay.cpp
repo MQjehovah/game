@@ -154,6 +154,18 @@ void Renderer::DrawRectOutline(const math::Rect2& rect, float thickness, const C
     draw2d_.DrawRectOutline(rect, thickness, color);
 }
 
+void Renderer::DrawSpriteRounded(const math::Vec2& pos, const math::Vec2& size,
+                                 TextureHandle texture, const Color& color, float radius,
+                                 const math::Vec2& uv0, const math::Vec2& uv1) {
+    draw2d_.DrawSpriteRounded(pos, size, texture, color, radius, uv0, uv1);
+}
+
+void Renderer::DrawSpriteCircle(const math::Vec2& pos, const math::Vec2& size,
+                                TextureHandle texture, const Color& color,
+                                const math::Vec2& uv0, const math::Vec2& uv1) {
+    draw2d_.DrawSpriteCircle(pos, size, texture, color, uv0, uv1);
+}
+
 void Renderer::DrawTriangle2D(const math::Vec2& a, const math::Vec2& b, const math::Vec2& c,
                               const Color& color) {
     draw2d_.DrawTriangle2D(a, b, c, color);

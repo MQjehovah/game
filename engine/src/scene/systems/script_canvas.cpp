@@ -1,5 +1,6 @@
 #include "neon/scene/systems/script_canvas.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace neon::scene {
@@ -92,6 +93,26 @@ void StrokeRoundedRect(gfx::Renderer& renderer, float x, float y, float w, float
             DrawThickLine(renderer, prev, cur, t, col);
             prev = cur;
         }
+    }
+}
+
+// Circular ring arc stroke (degrees, 0 = +X, clockwise in screen space).
+void DrawRingArc(gfx::Renderer& renderer, float cx, float cy, float radius,
+                 float thickness, float startDeg, float endDeg,
+                 const gfx::Color& col) {
+    if (radius <= 0.0f || thickness <= 0.0f) return;
+    float span = endDeg - startDeg;
+    if (std::fabs(span) < 0.01f) return;
+    if (std::fabs(span) > 360.0f) span = span > 0.0f ? 360.0f : -360.0f;
+    const int seg = std::max(2, std::min(96, static_cast<int>(std::ceil(std::fabs(span) / 5.0f))));
+    const float deg2rad = kPi / 180.0f;
+    float prevA = startDeg * deg2rad;
+    math::Vec2 prev{cx + std::cos(prevA) * radius, cy + std::sin(prevA) * radius};
+    for (int i = 1; i <= seg; ++i) {
+        const float a = (startDeg + span * (static_cast<float>(i) / seg)) * deg2rad;
+        const math::Vec2 cur{cx + std::cos(a) * radius, cy + std::sin(a) * radius};
+        DrawThickLine(renderer, prev, cur, thickness, col);
+        prev = cur;
     }
 }
 
@@ -193,6 +214,24 @@ void ScriptCanvas::Flush(gfx::Renderer& renderer, const gfx::Font& font2d) {
             case script::Draw2DCmd::Kind::RoundedRectOutline:
                 StrokeRoundedRect(renderer, c.x, c.y, c.w, c.h, c.radius,
                                   c.thickness, {c.r, c.g, c.b, c.a});
+                break;
+            case script::Draw2DCmd::Kind::SpriteUV:
+                renderer.DrawQuad({c.x, c.y}, {c.w, c.h}, {c.r, c.g, c.b, c.a},
+                                  c.texture, {c.u0, c.v0}, {c.u1, c.v1});
+                break;
+            case script::Draw2DCmd::Kind::SpriteRounded:
+                renderer.DrawSpriteRounded({c.x, c.y}, {c.w, c.h}, c.texture,
+                                           {c.r, c.g, c.b, c.a}, c.radius,
+                                           {c.u0, c.v0}, {c.u1, c.v1});
+                break;
+            case script::Draw2DCmd::Kind::SpriteCircle:
+                renderer.DrawSpriteCircle({c.x, c.y}, {c.w, c.h}, c.texture,
+                                          {c.r, c.g, c.b, c.a},
+                                          {c.u0, c.v0}, {c.u1, c.v1});
+                break;
+            case script::Draw2DCmd::Kind::RingArc:
+                DrawRingArc(renderer, c.x, c.y, c.w, c.thickness, c.angle0,
+                            c.angle1, {c.r, c.g, c.b, c.a});
                 break;
         }
     }

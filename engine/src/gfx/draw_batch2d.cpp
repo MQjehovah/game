@@ -80,6 +80,92 @@ void DrawBatch2D::DrawRectOutline(const math::Rect2& rect, float thickness, cons
     DrawRect({rect.x + rect.w - thickness, rect.y}, {thickness, rect.h}, color);
 }
 
+void DrawBatch2D::DrawTexturedFan(const math::Vec2& pos, const math::Vec2& size,
+                                  TextureHandle texture, const Color& color,
+                                  const math::Vec2* boundary, int count,
+                                  const math::Vec2& uv0, const math::Vec2& uv1) {
+    if (!texture.Valid() || count < 3 || size.x <= 0.0f || size.y <= 0.0f) {
+        DrawQuad(pos, size, color, texture, uv0, uv1);
+        return;
+    }
+    if (currentUITexture_.id != texture.id || currentUIBlend_ != BlendMode::Alpha) Flush2D();
+    if (uiVerts_.size() + static_cast<size_t>(count) + 1 > kMaxUIVertices) Flush2D();
+    currentUITexture_ = texture;
+    currentUIBlend_ = BlendMode::Alpha;
+    auto pushVertex = [&](const math::Vec2& p) {
+        const math::Vec2 s = ToScreen(p);
+        const float u = (p.x - pos.x) / size.x;
+        const float v = (p.y - pos.y) / size.y;
+        UIVertex vert;
+        vert.x = s.x;
+        vert.y = s.y;
+        vert.u = uv0.x + (uv1.x - uv0.x) * u;
+        vert.v = uv0.y + (uv1.y - uv0.y) * v;
+        vert.r = color.r;
+        vert.g = color.g;
+        vert.b = color.b;
+        vert.a = color.a;
+        uiVerts_.push_back(vert);
+    };
+    const uint16_t base = static_cast<uint16_t>(uiVerts_.size());
+    pushVertex({pos.x + size.x * 0.5f, pos.y + size.y * 0.5f}); // center
+    for (int i = 0; i < count; ++i) pushVertex(boundary[i]);
+    for (int i = 0; i < count; ++i) {
+        uiIndices_.push_back(base);
+        uiIndices_.push_back(static_cast<uint16_t>(base + 1 + i));
+        uiIndices_.push_back(static_cast<uint16_t>(base + 1 + ((i + 1) % count)));
+    }
+}
+
+void DrawBatch2D::DrawSpriteRounded(const math::Vec2& pos, const math::Vec2& size,
+                                    TextureHandle texture, const Color& color, float radius,
+                                    const math::Vec2& uv0, const math::Vec2& uv1) {
+    if (!texture.Valid()) {
+        DrawQuad(pos, size, color, texture, uv0, uv1);
+        return;
+    }
+    const float r = std::fmin(std::fmax(radius, 0.0f), std::fmin(size.x, size.y) * 0.5f);
+    if (r <= 0.25f) {
+        DrawQuad(pos, size, color, texture, uv0, uv1);
+        return;
+    }
+    const int kCornerSeg = 5;
+    math::Vec2 pts[4 * (kCornerSeg + 1)];
+    int n = 0;
+    const float pi = 3.14159265358979323846f;
+    const math::Vec2 centers[4] = {
+        {pos.x + r, pos.y + r}, {pos.x + size.x - r, pos.y + r},
+        {pos.x + size.x - r, pos.y + size.y - r}, {pos.x + r, pos.y + size.y - r}};
+    const float starts[4] = {pi, pi * 1.5f, 0.0f, pi * 0.5f};
+    for (int c = 0; c < 4; ++c) {
+        for (int k = 0; k <= kCornerSeg; ++k) {
+            const float a = starts[c] + (pi * 0.5f) *
+                (static_cast<float>(k) / static_cast<float>(kCornerSeg));
+            pts[n++] = {centers[c].x + std::cos(a) * r, centers[c].y + std::sin(a) * r};
+        }
+    }
+    DrawTexturedFan(pos, size, texture, color, pts, n, uv0, uv1);
+}
+
+void DrawBatch2D::DrawSpriteCircle(const math::Vec2& pos, const math::Vec2& size,
+                                   TextureHandle texture, const Color& color,
+                                   const math::Vec2& uv0, const math::Vec2& uv1) {
+    if (!texture.Valid()) {
+        DrawQuad(pos, size, color, texture, uv0, uv1);
+        return;
+    }
+    const int kSeg = 32;
+    math::Vec2 pts[kSeg];
+    const float pi = 3.14159265358979323846f;
+    const math::Vec2 ctr{pos.x + size.x * 0.5f, pos.y + size.y * 0.5f};
+    for (int i = 0; i < kSeg; ++i) {
+        const float a = (static_cast<float>(i) / kSeg) * pi * 2.0f;
+        pts[i] = {ctr.x + std::cos(a) * size.x * 0.5f,
+                  ctr.y + std::sin(a) * size.y * 0.5f};
+    }
+    DrawTexturedFan(pos, size, texture, color, pts, kSeg, uv0, uv1);
+}
+
 void DrawBatch2D::DrawTriangle2D(const math::Vec2& a, const math::Vec2& b, const math::Vec2& c,
                                  const Color& color) {
     if (currentUITexture_.Valid() || currentUIBlend_ != BlendMode::Alpha) Flush2D();

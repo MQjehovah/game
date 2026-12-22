@@ -77,7 +77,14 @@ struct Draw2DCmd {
         // Filled rounded rectangle (radius = corner radius) / stroked variant
         // (thickness + radius). Used by HUD panels for soft cards and badges.
         RoundedRect,
-        RoundedRectOutline
+        RoundedRectOutline,
+        // Cropped sprite (UV sub-rect of the texture), plus geometry-clipped
+        // rounded/circular sprites for champion portraits and ability icons.
+        SpriteUV,
+        SpriteRounded,
+        SpriteCircle,
+        // Circular ring arc (degrees, 0 = +X, clockwise in screen space).
+        RingArc
     };
     Kind kind = Kind::Rect;
     float x = 0.0f;
@@ -92,7 +99,9 @@ struct Draw2DCmd {
     float r2 = 1.0f, g2 = 1.0f, b2 = 1.0f, a2 = 1.0f;
     float r3 = 1.0f, g3 = 1.0f, b3 = 1.0f, a3 = 1.0f;
     float thickness = 1.0f;
-    float radius = 0.0f; // RoundedRect / RoundedRectOutline corner radius
+    float radius = 0.0f; // RoundedRect / RoundedRectOutline / SpriteRounded corner radius
+    float u0 = 0.0f, v0 = 0.0f, u1 = 1.0f, v1 = 1.0f; // SpriteUV / SpriteRounded / SpriteCircle UV rect
+    float angle0 = 0.0f, angle1 = 360.0f; // RingArc start/end degrees
     float size = 16.0f;
     bool centerX = false;
     bool centerY = false;

@@ -41,6 +41,15 @@ public:
                   const math::Vec2& uv1 = {1.0f, 0.0f}, BlendMode blend = BlendMode::Alpha);
     void DrawRect(const math::Vec2& pos, const math::Vec2& size, const Color& color);
     void DrawRectOutline(const math::Rect2& rect, float thickness, const Color& color);
+    // Textured rounded-rectangle / circular sprite clipped by geometry (UVs map
+    // the same bounding box). Used for LoL-style champion portraits and icons.
+    void DrawSpriteRounded(const math::Vec2& pos, const math::Vec2& size, TextureHandle texture,
+                           const Color& color, float radius,
+                           const math::Vec2& uv0 = {0.0f, 0.0f},
+                           const math::Vec2& uv1 = {1.0f, 1.0f});
+    void DrawSpriteCircle(const math::Vec2& pos, const math::Vec2& size, TextureHandle texture,
+                          const Color& color, const math::Vec2& uv0 = {0.0f, 0.0f},
+                          const math::Vec2& uv1 = {1.0f, 1.0f});
     // Filled triangle in design units (same immediate-mode 2D buffer as quads).
     void DrawTriangle2D(const math::Vec2& a, const math::Vec2& b, const math::Vec2& c,
                         const Color& color);
@@ -101,6 +110,9 @@ private:
                          const math::Vec2& d, const Color& ca, const Color& cb, const Color& cc,
                          const Color& cd, const math::Vec2& uv0, const math::Vec2& uv1,
                          TextureHandle texture, BlendMode blend);
+    void DrawTexturedFan(const math::Vec2& pos, const math::Vec2& size, TextureHandle texture,
+                         const Color& color, const math::Vec2* boundary, int count,
+                         const math::Vec2& uv0, const math::Vec2& uv1);
 
     IRenderBackend* backend_ = nullptr;
     ShaderHandle uiShader_;

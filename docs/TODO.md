@@ -228,6 +228,10 @@
 - **2026-12-22 HUD 视觉/文字排版**：2D 画布渐变/圆角图元；RV HUD 玻璃面板、渐变状态条、
   胶囊与滑入/呼吸动效；DrawText 默认行顶语义 + `MeasureInkVertical` 墨迹垂直居中；
   UiDocument 默认文字自动缩放 + 无字体 HitTest 布局缓存修复；单测 884/884、smoke 0 失败。
+- **2026-12-22 UI 图元 + MOBA 高仿 LoL**：DrawSpriteUV/Rounded/Circle + DrawRingArc；
+  MOBA 底部控制台/圆形头像经验环/技能加点与冷却/召唤师技能 D F/目标框/头像击杀播报/
+  右下小地图(可点击平移)/商店分类与右键出售/选人大图预览/加载卡/记分板/EOG 结算；
+  单测 884/884、smoke 0 失败。
 
 ---
 

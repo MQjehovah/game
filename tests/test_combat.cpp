@@ -1526,18 +1526,30 @@ TEST(ScriptCanvasStandalone) {
     roundedOutline.thickness = 1.5f;
     canvas.Add(roundedOutline);
 
-    CHECK(!canvas.Empty());
-    CHECK_EQ(canvas.Count(), 6u);
-    CHECK_EQ(cmds->size(), 6u); // same buffer as Add
+    script::Draw2DCmd spriteUV;
+    spriteUV.kind = script::Draw2DCmd::Kind::SpriteUV;
+    spriteUV.x = 1.0f; spriteUV.y = 2.0f; spriteUV.w = 16.0f; spriteUV.h = 16.0f;
+    spriteUV.v0 = 0.25f; spriteUV.v1 = 0.5f;
+    canvas.Add(spriteUV);
 
-    // Flush into a headless renderer: Rect/RectOutline/rounded/gradient push
-    // overlay primitives, Text is skipped (invalid default font). No window/GPU.
+    script::Draw2DCmd arc;
+    arc.kind = script::Draw2DCmd::Kind::RingArc;
+    arc.x = 100.0f; arc.y = 80.0f; arc.w = 30.0f; arc.thickness = 3.0f;
+    arc.angle0 = 0.0f; arc.angle1 = 270.0f;
+    canvas.Add(arc);
+
+    CHECK(!canvas.Empty());
+    CHECK_EQ(canvas.Count(), 8u);
+    CHECK_EQ(cmds->size(), 8u); // same buffer as Add
+
+    // Flush into a headless renderer: Rect/RectOutline/rounded/gradient/UV/arc
+    // push overlay primitives, Text is skipped (invalid default font). No window/GPU.
     gfx::Renderer renderer;
     renderer.AttachBackendForTesting(std::make_unique<test::NullBackend>());
     gfx::Font font;
     CHECK(!font.Valid());
     canvas.Flush(renderer, font);
-    CHECK_EQ(canvas.Count(), 6u); // Flush does not consume the buffer
+    CHECK_EQ(canvas.Count(), 8u); // Flush does not consume the buffer
 
     canvas.Begin();
     CHECK(canvas.Empty());

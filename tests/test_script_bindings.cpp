@@ -481,13 +481,17 @@ TEST(ScriptBindings2DCanvasAndData) {
       DrawRectGradient(10, 20, 30, 40, 1, 0, 0, 1, 0, 0, 1, 0.5, true)
       DrawRoundedRect(2, 3, 40, 20, 6, 0.2, 0.3, 0.4, 0.8)
       DrawRoundedRectOutline(2, 3, 40, 20, 6, 2, 0.9, 0.8, 0.5, 1)
+      DrawSpriteUV("assets/a.png", 4, 5, 16, 16, 0, 0.25, 0.5, 0.5, 1, 1, 1, 0.9)
+      DrawSpriteRounded("assets/a.png", 4, 5, 32, 32, 8, 1, 1, 1, 1)
+      DrawSpriteCircle("assets/a.png", 4, 5, 32, 32, 1, 1, 1, 1)
+      DrawRingArc(100, 80, 20, 3, 0, 180, 0.9, 0.8, 0.4, 1)
       local t = ReadText("levels/a.json")
       assert(t == '{"ok":1}')
       assert(ReadText("missing") == "")
     )"));
 
-    CHECK_EQ(cmds.size(), 6u);
-    if (cmds.size() == 6u) {
+    CHECK_EQ(cmds.size(), 10u);
+    if (cmds.size() == 10u) {
         CHECK(cmds[0].kind == script::Draw2DCmd::Kind::Rect);
         CHECK_NEAR(cmds[0].x, 10.0f, 1e-5);
         CHECK_NEAR(cmds[0].w, 30.0f, 1e-5);
@@ -516,6 +520,24 @@ TEST(ScriptBindings2DCanvasAndData) {
         CHECK_NEAR(cmds[5].radius, 6.0f, 1e-5);
         CHECK_NEAR(cmds[5].thickness, 2.0f, 1e-5);
         CHECK_NEAR(cmds[5].r, 0.9f, 1e-5);
+
+        CHECK(cmds[6].kind == script::Draw2DCmd::Kind::SpriteUV);
+        CHECK_NEAR(cmds[6].u0, 0.0f, 1e-5);
+        CHECK_NEAR(cmds[6].v0, 0.25f, 1e-5);
+        CHECK_NEAR(cmds[6].u1, 0.5f, 1e-5);
+        CHECK_NEAR(cmds[6].a, 0.9f, 1e-5);
+
+        CHECK(cmds[7].kind == script::Draw2DCmd::Kind::SpriteRounded);
+        CHECK_NEAR(cmds[7].radius, 8.0f, 1e-5);
+
+        CHECK(cmds[8].kind == script::Draw2DCmd::Kind::SpriteCircle);
+        CHECK_NEAR(cmds[8].w, 32.0f, 1e-5);
+
+        CHECK(cmds[9].kind == script::Draw2DCmd::Kind::RingArc);
+        CHECK_NEAR(cmds[9].w, 20.0f, 1e-5);
+        CHECK_NEAR(cmds[9].thickness, 3.0f, 1e-5);
+        CHECK_NEAR(cmds[9].angle0, 0.0f, 1e-5);
+        CHECK_NEAR(cmds[9].angle1, 180.0f, 1e-5);
     }
 }
 

@@ -125,6 +125,29 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.3l 本轮新增：UI 图元能力 + MOBA 高仿 LoL HUD/选人/商店/结算（engine + projects/moba）
+
+- 2D 脚本画布新增 `DrawSpriteUV`（图集裁切）、`DrawSpriteRounded` / `DrawSpriteCircle`
+  （几何裁切圆角/圆形贴图，用于 LoL 圆形头像与技能图标）与 `DrawRingArc`（经验环/环形进度）；
+  `DrawBatch2D` 新增纹理扇形批处理，继续复用同一 2D overlay 批次。
+- MOBA 对局 HUD 全面重做：
+  - 底部英雄控制台：圆形头像 + 经验环 + 等级徽章、带受伤残影/护盾的生命条与法力条、
+    QWER 技能槽（冷却扇形压暗/倒计时、等级圆点、法力消耗、+ 加点按钮与悬停详情）、
+    被动槽、召唤师技能 D/F、2×3 装备栏、金币/补刀/KDA/属性摘要、Buff 图标行（图集图标 + 剩余时间）、
+    技能点提示与回城读条。
+  - 顶部比分与计时、左上目标框（头像/血蓝条/距离/双抗）、LoL 风格世界血条（等级框、
+    受伤拖尾、护盾、控制状态图标、防御塔锁定警示）、带英雄头像的击杀播报与中央大播报
+    （第一滴血/击杀/阵亡/推塔/水晶）。
+  - 小地图移至右下：圆形英雄头像 + 朝向环、建筑/小兵/野怪/草丛/信号、相机视野框，
+    支持点击小地图平移镜头。
+- 玩法/交互增强：新增召唤师技能 D=闪现、F=治疗（单机/服务器/客户端指令同步、AI 低血自动治疗、
+  冷却广播）；商店重做（分类页签、右侧详情、已购装备、右键 60% 出售）；选人界面改为
+  LoL 式英雄网格 + 大图/属性条/技能组预览 + 锁定按钮与倒计时；加载界面卡片化 + 轮换提示；
+  Tab 记分板补全 KDA/补刀/金币/伤害/装备/属性；终局结算卡（EOD/EoG 统计）；
+  HUD 点击不穿透、点击 + 加点与小地图点击平移均接入输入处理。
+- 验证：单测 884/884；编辑器 smoke 0 失败；MOBA 选人/加载/对局 HUD/商店/记分板/胜负结算
+  截图检查通过且无脚本错误；RV selftest 436 项 0 FAIL。
+
 ### 2.3k 本轮新增：HUD 视觉强化 + 文字垂直居中/默认自适应（engine + projects/rv）
 
 - 2D 脚本画布新增 `DrawRectGradient` / `DrawRoundedRect` / `DrawRoundedRectOutline`
