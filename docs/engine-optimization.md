@@ -125,6 +125,18 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.3e 本轮新增：Vulkan 多命令缓冲异步提交 + 稠密句柄表
+
+- 每帧分配 96 个 command buffer + 对应 fence：目标切换时 `BindTarget` 结束当前
+  command buffer 后用 `SubmitQueueAsync` 提交（保留 progress semaphore 链），CPU
+  不再等待每条 mid-frame submission 的 fence，直接切到下一 command buffer；
+  所有异步 fence 在下一帧起始统一等待，池耗尽/需要同步的路径（回读、销毁）回退等待。
+- `programs_` / `meshes_` / `textures_` 从 `unordered_map` 换成按 id 索引的 dense
+  vector 表（显式 alive 标记），热路径 draw/texture/program 查找变为直接索引。
+- Vulkan RV bench（180 帧）：avg 42→24.6ms，稳态 total 12.7ms、draw.setup 2.67ms、
+  draw.main 4.93ms、post.graph 0.19ms、BENCH-GPU scene 9.45ms post 0.86ms；
+  Vulkan smoke 0 失败。
+
 ### 2.3d 本轮新增：Vulkan 帧内缓冲上传批处理 + 网格销毁延迟 + 地形层 shader 补齐
 
 - `Renderer::BeginFrame` 转发 `backend_->BeginFrame()`；Vulkan `inAppFrame_` 期间

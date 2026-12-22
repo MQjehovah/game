@@ -211,6 +211,8 @@
 - **2026-12-22 Vulkan 上传批处理（V2）**：帧内 scratch copy 上传、延迟网格缓冲销毁、
   缓存显存属性、补 `lit_terrain_layers` SPIR-V；Vulkan bench GPU scene 13.9ms、
   单测 881/881、双后端 smoke 0 失败。
+- **2026-12-22 Vulkan 多命令缓冲/稠密句柄**：帧内异步提交取消 mid-frame fence 等待，
+  programs/meshes/textures dense 表；Vulkan RV bench avg 24.6ms、GPU scene 9.45ms。
 
 ---
 

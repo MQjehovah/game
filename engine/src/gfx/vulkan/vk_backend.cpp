@@ -95,6 +95,9 @@ constexpr size_t kUniformBlockSize = 7904; // EngineUBO std140 size (spot-light 
 constexpr uint32_t kFramesInFlight = 2;
 // GPU timer timestamp queries per frame (2 timestamps per named range).
 constexpr uint32_t kMaxTimerQueries = 64;
+// Pool of in-frame command buffers: target switches no longer block the CPU
+// waiting for the previous submission's fence before recording the next one.
+constexpr uint32_t kMaxFrameCommands = 96;
 constexpr uint64_t kScratchBytes = 16ull * 1024 * 1024;
 constexpr uint64_t kUboBytes = 16ull * 1024 * 1024;
 
@@ -513,6 +516,7 @@ const char* VkResultName(VkResult r) {
 }
 
 struct Texture {
+    bool alive = false;
     VkImage image = VK_NULL_HANDLE;
     VkDeviceMemory mem = VK_NULL_HANDLE;
     VkImageView view = VK_NULL_HANDLE;
@@ -526,6 +530,7 @@ struct Texture {
 };
 
 struct Mesh {
+    bool alive = false;
     VkBuffer vbo = VK_NULL_HANDLE;
     VkDeviceMemory vboMem = VK_NULL_HANDLE;
     VkBuffer ibo = VK_NULL_HANDLE;
@@ -580,6 +585,7 @@ enum class BlendState : uint8_t { Opaque, Alpha, Additive, Premultiplied };
 enum class VertexVariant : uint8_t { V3d, Instanced, InstancedColored, InstancedColoredUv, Ui, Lines };
 
 struct Program {
+    bool alive = false;
     uint32_t id = 0;
     std::string name;
     VkShaderModule vert = VK_NULL_HANDLE;
@@ -587,6 +593,26 @@ struct Program {
     bool flipped = true;
     VertexVariant variant = VertexVariant::V3d;
 };
+
+// Dense handle tables: handles are monotonically increasing ids, so vector
+// indexing replaces the per-draw unordered_map lookups of the hot path.
+template <typename T>
+T* DenseFind(std::vector<T>& table, uint32_t id) {
+    if (id == 0 || id >= table.size()) return nullptr;
+    return table[id].alive ? &table[id] : nullptr;
+}
+template <typename T>
+const T* DenseFind(const std::vector<T>& table, uint32_t id) {
+    if (id == 0 || id >= table.size()) return nullptr;
+    return table[id].alive ? &table[id] : nullptr;
+}
+template <typename T>
+T& DensePut(std::vector<T>& table, uint32_t id) {
+    if (table.size() <= id) table.resize(static_cast<size_t>(id) + 1);
+    table[id] = T{};
+    table[id].alive = true;
+    return table[id];
+}
 
 struct PipelineKey {
     uint32_t programId;
@@ -643,7 +669,11 @@ struct Frame {
     // by the number of distinct texture-slot combinations actually drawn.
     VkDescriptorPool texPool = VK_NULL_HANDLE;
     VkCommandPool pool = VK_NULL_HANDLE;
-    VkCommandBuffer cmd = VK_NULL_HANDLE;
+    VkCommandBuffer cmd = VK_NULL_HANDLE; // currently recording command buffer
+    std::vector<VkCommandBuffer> cmdBuffers;
+    std::vector<VkFence> cmdFences;
+    uint32_t nextCmdIndex = 0;
+    uint32_t pendingFenceCount = 0;
     bool cmdOpen = false;
     VkDescriptorPool descPool = VK_NULL_HANDLE;
     VkBuffer uboRing = VK_NULL_HANDLE;
@@ -774,7 +804,8 @@ public:
         // pointing at freed handles (validation 00922/01026/00765).
         DestroyFrames();
 
-        for (auto& [id, prog] : programs_) {
+        for (Program& prog : programs_) {
+            if (!prog.alive) continue;
             if (prog.vert) vkDestroyShaderModule(device_, prog.vert, nullptr);
             if (prog.frag) vkDestroyShaderModule(device_, prog.frag, nullptr);
         }
@@ -782,7 +813,8 @@ public:
         for (auto& [key, pipe] : pipelines_) vkDestroyPipeline(device_, pipe, nullptr);
         pipelines_.clear();
 
-        for (auto& [id, mesh] : meshes_) {
+        for (Mesh& mesh : meshes_) {
+            if (!mesh.alive) continue;
             if (mesh.vbo) vkDestroyBuffer(device_, mesh.vbo, nullptr);
             if (mesh.vboMem) vkFreeMemory(device_, mesh.vboMem, nullptr);
             if (mesh.ibo) vkDestroyBuffer(device_, mesh.ibo, nullptr);
@@ -790,7 +822,8 @@ public:
         }
         meshes_.clear();
 
-        for (auto& [id, tex] : textures_) DestroyTextureInternal(tex);
+        for (Texture& tex : textures_)
+            if (tex.alive) DestroyTextureInternal(tex);
         textures_.clear();
         white_ = {};
 
@@ -934,8 +967,9 @@ public:
             dtex.layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
             rt.depthLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
             dtex.owned = false;
+            dtex.alive = true;
             rt.depthTexId = ++nextTextureId_;
-            textures_[rt.depthTexId] = dtex;
+            DensePut(textures_, rt.depthTexId) = dtex;
         }
 
         RenderPassPair rp = GetRenderPasses(colorFormat, samples);
@@ -956,7 +990,8 @@ public:
         tex.mipLevels = 1;
         tex.layout = VK_IMAGE_LAYOUT_UNDEFINED;
         tex.owned = false;
-        textures_[rt.colorTexId] = tex;
+        tex.alive = true;
+        DensePut(textures_, rt.colorTexId) = tex;
 
         rt.id = ++nextTargetId_;
         renderTargets_[rt.id] = rt;
@@ -981,8 +1016,8 @@ public:
         // Descriptor sets from earlier frames still point at this target's
         // image views; destroy the sets before the views.
         ResetDescriptorState();
-        if (it->second.colorTexId) textures_.erase(it->second.colorTexId);
-        if (it->second.depthTexId) textures_.erase(it->second.depthTexId);
+        if (Texture* t = DenseFind(textures_, it->second.colorTexId)) *t = Texture{};
+        if (Texture* t = DenseFind(textures_, it->second.depthTexId)) *t = Texture{};
         DestroyTargetInternal(it->second);
         renderTargets_.erase(it);
     }
@@ -1171,9 +1206,10 @@ public:
         tex.mipLevels = 1;
         tex.layout = VK_IMAGE_LAYOUT_UNDEFINED;
         tex.owned = false;
+        tex.alive = true;
         rt.depthTexId = ++nextTextureId_;
         rt.colorTexId = rt.depthTexId;
-        textures_[rt.depthTexId] = tex;
+        DensePut(textures_, rt.depthTexId) = tex;
 
         rt.id = ++nextTargetId_;
         renderTargets_[rt.id] = rt;
@@ -1228,16 +1264,17 @@ public:
         prog.flipped = IsFlippedProgram(debugName);
         prog.variant = VertexVariantFor(debugName);
         prog.id = ++nextShaderId_;
-        programs_[prog.id] = prog;
+        prog.alive = true;
+        DensePut(programs_, prog.id) = prog;
         return {prog.id};
     }
 
     void DestroyShader(ShaderHandle shader) override {
         FlushPendingWorkBeforeDestroy(nullptr);
-        auto it = programs_.find(shader.id);
-        if (it == programs_.end()) return;
-        if (it->second.vert) vkDestroyShaderModule(device_, it->second.vert, nullptr);
-        if (it->second.frag) vkDestroyShaderModule(device_, it->second.frag, nullptr);
+        Program* prog = DenseFind(programs_, shader.id);
+        if (!prog) return;
+        if (prog->vert) vkDestroyShaderModule(device_, prog->vert, nullptr);
+        if (prog->frag) vkDestroyShaderModule(device_, prog->frag, nullptr);
         std::vector<PipelineKey> dead;
         for (auto& [key, pipe] : pipelines_) {
             if (key.programId == shader.id) {
@@ -1246,7 +1283,7 @@ public:
             }
         }
         for (const PipelineKey& k : dead) pipelines_.erase(k);
-        programs_.erase(it);
+        *prog = Program{};
         if (currentShader_.id == shader.id) currentShader_ = {};
     }
 
@@ -1331,19 +1368,21 @@ public:
         tex.mipLevels = levels;
         tex.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         tex.owned = true;
-        textures_[++nextTextureId_] = tex;
-        return {nextTextureId_};
+        tex.alive = true;
+        const uint32_t id = ++nextTextureId_;
+        DensePut(textures_, id) = tex;
+        return {id};
     }
 
     void DestroyTexture(TextureHandle texture) override {
         FlushPendingWorkBeforeDestroy(nullptr);
-        auto it = textures_.find(texture.id);
-        if (it == textures_.end()) return;
+        Texture* tex = DenseFind(textures_, texture.id);
+        if (!tex) return;
         // Old descriptor sets still reference this image view. Recycle them
         // before destroying the view (validation 01026).
         ResetDescriptorState();
-        DestroyTextureInternal(it->second);
-        textures_.erase(it);
+        DestroyTextureInternal(*tex);
+        *tex = Texture{};
     }
 
     // Dynamic font atlases are GL-path only today; Vulkan keeps the texture
@@ -1352,9 +1391,9 @@ public:
     // the frame's host-visible scratch buffer and copies into the sub-rectangle.
     void UpdateTextureRegion(TextureHandle handle, int x, int y, int width, int height,
                              const void* data) override {
-        auto it = textures_.find(handle.id);
-        if (it == textures_.end() || !data || width <= 0 || height <= 0) return;
-        Texture& tex = it->second;
+        Texture* texPtr = DenseFind(textures_, handle.id);
+        if (!texPtr || !data || width <= 0 || height <= 0) return;
+        Texture& tex = *texPtr;
         if (tex.format != VK_FORMAT_R8G8B8A8_UNORM || !tex.owned) return; // RGBA8 uploads only
         const VkDeviceSize bytes = static_cast<VkDeviceSize>(width) * height * 4;
 
@@ -1455,8 +1494,10 @@ public:
         tex.mipLevels = 1;
         tex.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         tex.owned = true;
-        textures_[++nextTextureId_] = tex;
-        return {nextTextureId_};
+        tex.alive = true;
+        const uint32_t id = ++nextTextureId_;
+        DensePut(textures_, id) = tex;
+        return {id};
     }
 
     // ------------------------------------------------------------------
@@ -1483,8 +1524,10 @@ public:
                 return {};
             }
         }
-        meshes_[++nextMeshId_] = m;
-        return {nextMeshId_, nextMeshId_, nextMeshId_, m.indexCount, m.indexType};
+        m.alive = true;
+        const uint32_t id = ++nextMeshId_;
+        DensePut(meshes_, id) = m;
+        return {id, id, id, m.indexCount, m.indexType};
     }
 
     MeshHandle CreateMeshU32(const void* vertices, uint32_t vertexCount,
@@ -1513,35 +1556,38 @@ public:
                 return {};
             }
         }
-        meshes_[++nextMeshId_] = m;
-        return {nextMeshId_, nextMeshId_, nextMeshId_, m.indexCount, m.indexType};
+        m.alive = true;
+        const uint32_t id = ++nextMeshId_;
+        DensePut(meshes_, id) = m;
+        return {id, id, id, m.indexCount, m.indexType};
     }
 
     void DestroyMesh(const MeshHandle& mesh) override {
-        auto it = meshes_.find(mesh.vao);
-        if (it == meshes_.end()) return;
+        Mesh* mp = DenseFind(meshes_, mesh.vao);
+        if (!mp) return;
         // Buffers may still be referenced by the recording or in-flight frame;
         // defer the actual vkDestroy until the next frame fence completes.
-        DeferDestroyBuffer(it->second.vbo, it->second.vboMem);
-        DeferDestroyBuffer(it->second.ibo, it->second.iboMem);
-        meshes_.erase(it);
+        DeferDestroyBuffer(mp->vbo, mp->vboMem);
+        DeferDestroyBuffer(mp->ibo, mp->iboMem);
+        *mp = Mesh{};
     }
 
     void UpdateMeshVertices(const MeshHandle& mesh, const void* vertices,
                             uint32_t vertexCount) override {
         if (!vertices || vertexCount == 0) return;
-        auto it = meshes_.find(mesh.vao);
-        if (it == meshes_.end()) return;
+        Mesh* mp = DenseFind(meshes_, mesh.vao);
+        if (!mp) return;
+        Mesh& m = *mp;
         const size_t vbytes = static_cast<size_t>(vertexCount) * sizeof(Vertex3D);
         VkBuffer vbo;
         VkDeviceMemory mem;
         if (!CreateDeviceBuffer(vbytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, vertices, &vbo, &mem)) {
             return;
         }
-        DeferDestroyBuffer(it->second.vbo, it->second.vboMem);
-        it->second.vbo = vbo;
-        it->second.vboMem = mem;
-        it->second.vertexCount = vertexCount;
+        DeferDestroyBuffer(m.vbo, m.vboMem);
+        m.vbo = vbo;
+        m.vboMem = mem;
+        m.vertexCount = vertexCount;
     }
 
     // ------------------------------------------------------------------
@@ -1686,21 +1732,21 @@ public:
     // ------------------------------------------------------------------
     void DrawMesh(const MeshHandle& mesh) override {
         NEON_VK_TRACE("vt: DrawMesh vao=%u\n", mesh.vao);
-        auto it = meshes_.find(mesh.vao);
-        if (it == meshes_.end()) {
+        Mesh* mp = DenseFind(meshes_, mesh.vao);
+        if (!mp) {
             // A silently dropped draw is invisible in a screenshot (and cost a
             // full afternoon of shadow debugging on the GL path).
             NEON_LOG_CAT(neon::core::LogCategory::Gfx, neon::core::LogLevel::Warn,
                          "Vulkan: DrawMesh with unknown mesh handle vao=%u", mesh.vao);
             return;
         }
-        DrawIndexed(it->second, 1, 0);
+        DrawIndexed(*mp, 1, 0);
     }
 
     void DrawMeshInstanced(const MeshHandle& mesh, const math::Mat4* models,
                            uint32_t count) override {
-        auto it = meshes_.find(mesh.vao);
-        if (it == meshes_.end() || !models || count == 0) return;
+        Mesh* mp = DenseFind(meshes_, mesh.vao);
+        if (!mp || !models || count == 0) return;
 
         const size_t bytes = static_cast<size_t>(count) * 64;
         Frame& f = CurrentFrame();
@@ -1710,15 +1756,15 @@ public:
             TransposeMat4(reinterpret_cast<float*>(f.scratchPtr + offset + i * 64),
                           models[i].Data());
         }
-        DrawIndexed(it->second, count, offset);
+        DrawIndexed(*mp, count, offset);
     }
 
     // A2/G1-5: instanced draw with per-instance RGBA. Matrices go to binding 1
     // (transposed), colors to binding 2 (raw vec4s).
     void DrawMeshInstancedColored(const MeshHandle& mesh, const math::Mat4* models,
                                   const math::Vec4* colors, uint32_t count) override {
-        auto it = meshes_.find(mesh.vao);
-        if (it == meshes_.end() || !models || !colors || count == 0) return;
+        Mesh* mp = DenseFind(meshes_, mesh.vao);
+        if (!mp || !models || !colors || count == 0) return;
 
         const size_t matBytes = static_cast<size_t>(count) * 64;
         const size_t colBytes = static_cast<size_t>(count) * 16;
@@ -1731,7 +1777,7 @@ public:
                           models[i].Data());
             std::memcpy(f.scratchPtr + colOffset + i * 16, &colors[i], 16);
         }
-        DrawIndexed(it->second, count, matOffset, colOffset);
+        DrawIndexed(*mp, count, matOffset, colOffset);
     }
 
     // Billboard particles: instanced mat4 + colour + atlas UV rect (GL
@@ -1740,8 +1786,8 @@ public:
     void DrawMeshInstancedColoredUv(const MeshHandle& mesh, const math::Mat4* models,
                                     const math::Vec4* colors, const math::Vec4* uvRects,
                                     uint32_t count) override {
-        auto it = meshes_.find(mesh.vao);
-        if (it == meshes_.end() || !models || !colors || !uvRects || count == 0) return;
+        Mesh* mp = DenseFind(meshes_, mesh.vao);
+        if (!mp || !models || !colors || !uvRects || count == 0) return;
         const size_t matBytes = static_cast<size_t>(count) * 64;
         const size_t colBytes = static_cast<size_t>(count) * 16;
         const size_t uvBytes = static_cast<size_t>(count) * 16;
@@ -1756,7 +1802,7 @@ public:
             std::memcpy(f.scratchPtr + colOffset + i * 16, &colors[i], 16);
             std::memcpy(f.scratchPtr + uvOffset + i * 16, &uvRects[i], 16);
         }
-        DrawIndexed(it->second, count, matOffset, colOffset, uvOffset);
+        DrawIndexed(*mp, count, matOffset, colOffset, uvOffset);
     }
 
     void DrawPrimitives(const void* vertices, uint32_t vertexCount, uint32_t stride,
@@ -2505,12 +2551,15 @@ private:
         for (uint32_t i = 0; i < kFramesInFlight; ++i) {
             Frame& f = frames_[i];
             if (!CreateCommandPool(&f.pool)) return false;
+            f.cmdBuffers.resize(kMaxFrameCommands);
             VkCommandBufferAllocateInfo ai{};
             ai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
             ai.commandPool = f.pool;
             ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-            ai.commandBufferCount = 1;
-            if (vkAllocateCommandBuffers(device_, &ai, &f.cmd) != VK_SUCCESS) return false;
+            ai.commandBufferCount = kMaxFrameCommands;
+            if (vkAllocateCommandBuffers(device_, &ai, f.cmdBuffers.data()) != VK_SUCCESS)
+                return false;
+            f.cmd = f.cmdBuffers[0];
 
             if (!CreateDescriptorPool(&f.descPool)) return false;
 
@@ -2556,6 +2605,9 @@ private:
             vkCreateFence(device_, &fci, nullptr, &f.fence);
             fci.flags = 0;
             vkCreateFence(device_, &fci, nullptr, &f.readFence);
+            f.cmdFences.resize(kMaxFrameCommands);
+            for (uint32_t fi = 0; fi < kMaxFrameCommands; ++fi)
+                vkCreateFence(device_, &fci, nullptr, &f.cmdFences[fi]);
 
             if (timestampPeriod_ > 0.0f) {
                 VkQueryPoolCreateInfo qpci{};
@@ -2575,7 +2627,10 @@ private:
     void DestroyFrames() {
         texSetCache_.clear();
         for (Frame& f : frames_) {
-            if (f.cmd && f.pool) vkFreeCommandBuffers(device_, f.pool, 1, &f.cmd);
+            if (!f.cmdBuffers.empty() && f.pool)
+                vkFreeCommandBuffers(device_, f.pool,
+                                     static_cast<uint32_t>(f.cmdBuffers.size()),
+                                     f.cmdBuffers.data());
             if (f.pool) vkDestroyCommandPool(device_, f.pool, nullptr);
             if (f.descPool) vkDestroyDescriptorPool(device_, f.descPool, nullptr);
             if (f.texPool) vkDestroyDescriptorPool(device_, f.texPool, nullptr);
@@ -2590,6 +2645,8 @@ private:
             if (f.progress) vkDestroySemaphore(device_, f.progress, nullptr);
             if (f.fence) vkDestroyFence(device_, f.fence, nullptr);
             if (f.readFence) vkDestroyFence(device_, f.readFence, nullptr);
+            for (VkFence fence : f.cmdFences)
+                if (fence) vkDestroyFence(device_, fence, nullptr);
             if (f.timerPool) vkDestroyQueryPool(device_, f.timerPool, nullptr);
             f.timerPool = VK_NULL_HANDLE;
         }
@@ -3113,8 +3170,68 @@ private:
         NEON_VK_TRACE("vt: barrier post\n");
     }
 
+    void WaitPendingSubmits(Frame& f) {
+        for (uint32_t i = 0; i < f.pendingFenceCount; ++i) {
+            VkFence fence = f.cmdFences[i];
+            vkWaitForFences(device_, 1, &fence, VK_TRUE, UINT64_MAX);
+            vkResetFences(device_, 1, &fence);
+        }
+        f.pendingFenceCount = 0;
+    }
+
+    void AdvanceCmd(Frame& f) {
+        if (f.nextCmdIndex < f.cmdBuffers.size()) {
+            f.cmd = f.cmdBuffers[f.nextCmdIndex++];
+            f.cmdOpen = false;
+            return;
+        }
+        // Very rare: more target switches in one frame than pooled command
+        // buffers. Wait for everything and recycle the pool from the start.
+        if (f.cmdOpen) {
+            vkEndCommandBuffer(f.cmd);
+            f.cmdOpen = false;
+        }
+        WaitPendingSubmits(f);
+        vkResetCommandPool(device_, f.pool, 0);
+        f.nextCmdIndex = 1;
+        f.cmd = f.cmdBuffers[0];
+        f.cmdOpen = false;
+    }
+
+    // Asynchronous mid-frame submit: records the next command buffer without
+    // blocking the CPU on a fence wait. The progress semaphore chain preserves
+    // queue-side ordering; buffers/fences are waited together at frame start.
+    void SubmitQueueAsync(Frame& f, VkCommandBuffer cmd) {
+        NEON_VK_TRACE("bt: SubmitQueueAsync\n");
+        if (f.pendingFenceCount >= f.cmdFences.size()) WaitPendingSubmits(f);
+        VkSubmitInfo si{};
+        si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        si.commandBufferCount = 1;
+        si.pCommandBuffers = &cmd;
+        VkSemaphore waitSems[1] = {VK_NULL_HANDLE};
+        VkPipelineStageFlags waitStages[1] = {VK_PIPELINE_STAGE_ALL_COMMANDS_BIT};
+        if (f.progressSignaled) {
+            waitSems[0] = f.progress;
+            si.waitSemaphoreCount = 1;
+            si.pWaitSemaphores = waitSems;
+            si.pWaitDstStageMask = waitStages;
+        }
+        si.signalSemaphoreCount = 1;
+        si.pSignalSemaphores = &f.progress;
+        f.progressSignaled = true;
+        VkFence fence = f.cmdFences[f.pendingFenceCount];
+        const VkResult res = vkQueueSubmit(queue_, 1, &si, fence);
+        if (res != VK_SUCCESS) {
+            NEON_LOG_CAT(neon::core::LogCategory::Gfx, neon::core::LogLevel::Error,
+                         "Vulkan: async mid-frame submit failed: %s (%d)", VkResultName(res),
+                         static_cast<int>(res));
+        }
+        ++f.pendingFenceCount;
+    }
+
     void SubmitQueue(Frame& f, VkCommandBuffer cmd, bool waitAcquire = false) {
         NEON_VK_TRACE("bt: SubmitQueue\n");
+        WaitPendingSubmits(f);
         VkSubmitInfo si{};
         si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
         si.commandBufferCount = 1;
@@ -3198,7 +3315,8 @@ private:
             EndRenderPassIfActive(f);
             vkEndCommandBuffer(f.cmd);
             f.cmdOpen = false;
-            SubmitQueue(f, f.cmd);
+            SubmitQueueAsync(f, f.cmd);
+            AdvanceCmd(f);
             NEON_VK_TRACE("bt: flush done\n");
         }
         EndRenderPassIfActive(f);
@@ -3225,11 +3343,15 @@ private:
         inFrame_ = true;
         vkWaitForFences(device_, 1, &f.fence, VK_TRUE, UINT64_MAX);
         vkResetFences(device_, 1, &f.fence);
+        WaitPendingSubmits(f);
         DestroyDeferredBuffers();
         HarvestGpuTimers(f);
         f.activeTimers.clear();
         f.timerCursor = 0;
         vkResetCommandPool(device_, f.pool, 0);
+        f.cmd = f.cmdBuffers.empty() ? VK_NULL_HANDLE : f.cmdBuffers[0];
+        f.nextCmdIndex = 1;
+        f.cmdOpen = false;
         vkResetDescriptorPool(device_, f.descPool, 0);
         // A1: the sampler sets of THIS frame come from its own pool (fence
         // above covers them); drop the cache so the pool cannot be exhausted
@@ -3316,8 +3438,8 @@ private:
             image == swapImages_[imageIndex_]) {
             return swapImageLayout_;
         }
-        for (const auto& [id, tex] : textures_) {
-            if (tex.image == image) return tex.layout;
+        for (const Texture& tex : textures_) {
+            if (tex.alive && tex.image == image) return tex.layout;
         }
         for (const auto& [id, rt] : renderTargets_) {
             if (rt.colorImage == image) return rt.layout;
@@ -3328,8 +3450,8 @@ private:
 
     bool IsDepthImage(VkImage image) const {
         if (image == swapDepthImage_) return true;
-        for (const auto& [id, tex] : textures_) {
-            if (tex.image == image && tex.format == depthFormat_) return true;
+        for (const Texture& tex : textures_) {
+            if (tex.alive && tex.image == image && tex.format == depthFormat_) return true;
         }
         for (const auto& [id, rt] : renderTargets_) {
             if (rt.depthImage == image) return true;
@@ -3342,8 +3464,8 @@ private:
             image == swapImages_[imageIndex_]) {
             swapImageLayout_ = layout;
         }
-        for (auto& [id, tex] : textures_) {
-            if (tex.image == image) tex.layout = layout;
+        for (Texture& tex : textures_) {
+            if (tex.alive && tex.image == image) tex.layout = layout;
         }
         for (auto& [id, rt] : renderTargets_) {
             if (rt.colorImage == image) rt.layout = layout;
@@ -3589,15 +3711,9 @@ private:
         return set;
     }
 
-    const Texture* GetTexture(TextureHandle h) const {
-        auto it = textures_.find(h.id);
-        return it != textures_.end() ? &it->second : nullptr;
-    }
+    const Texture* GetTexture(TextureHandle h) const { return DenseFind(textures_, h.id); }
 
-    Program* GetProgram(uint32_t id) {
-        auto it = programs_.find(id);
-        return it != programs_.end() ? &it->second : nullptr;
-    }
+    Program* GetProgram(uint32_t id) { return DenseFind(programs_, id); }
 
     bool PrepareDraw(Frame& f) {
         NEON_VK_TRACE("vt: PrepareDraw enter\n");
@@ -4082,11 +4198,11 @@ private:
     VkImageLayout swapDepthLayout_ = VK_IMAGE_LAYOUT_UNDEFINED;
 
     std::vector<Frame> frames_;
-    std::unordered_map<uint32_t, Program> programs_;
+    std::vector<Program> programs_;
     std::unordered_map<PipelineKey, VkPipeline, PipelineKeyHash> pipelines_;
     std::unordered_map<RenderPassKey, RenderPassPair, RenderPassKeyHash> renderPasses_;
-    std::unordered_map<uint32_t, Mesh> meshes_;
-    std::unordered_map<uint32_t, Texture> textures_;
+    std::vector<Mesh> meshes_;
+    std::vector<Texture> textures_;
     std::unordered_map<uint32_t, Target> renderTargets_;
     std::unordered_map<Frame::TexKey, VkDescriptorSet, Frame::TexKeyHash> texSetCache_;
     uint32_t nextShaderId_ = 0;
