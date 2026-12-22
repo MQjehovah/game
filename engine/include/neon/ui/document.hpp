@@ -161,6 +161,7 @@ public:
 
 private:
     mutable bool layoutDirty_ = true;
+    mutable bool layoutHadFont_ = false;
     mutable math::Vec2 layoutViewport_;
     std::string hoveredName_;
     std::string pressedName_;

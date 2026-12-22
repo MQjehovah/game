@@ -137,6 +137,49 @@ math::Vec2 Font::Measure(const std::string& text, float size) const {
     return {maxX, y + LineHeight(size)};
 }
 
+Font::InkBounds Font::MeasureInkVertical(const std::string& text, float size) const {
+    InkBounds out{};
+    if (!Valid()) {
+        out.yMax = size;
+        return out;
+    }
+    const float scale = size / static_cast<float>(bakedSize_);
+    const float ascent = ascent_ * scale;
+    float lineY = 0.0f;
+    bool have = false;
+    const char* it = text.data();
+    const char* end = it + text.size();
+    while (it < end) {
+        int32_t cp = DecodeUTF8Next(it, end);
+        if (cp == 0) continue;
+        if (cp == '\n') {
+            lineY += LineHeight(size);
+            continue;
+        }
+        const Glyph* g = FindGlyph(cp);
+        if (!g) {
+            const_cast<Font*>(this)->EnsureGlyph(cp);
+            g = FindGlyph(cp);
+        }
+        if (!g) continue;
+        const float top = lineY + ascent + g->yoff * scale;
+        const float bottom = lineY + ascent + g->yoff2 * scale;
+        if (!have) {
+            out.yMin = top;
+            out.yMax = bottom;
+            have = true;
+        } else {
+            out.yMin = std::min(out.yMin, top);
+            out.yMax = std::max(out.yMax, bottom);
+        }
+    }
+    if (!have) {
+        out.yMin = 0.0f;
+        out.yMax = LineHeight(size);
+    }
+    return out;
+}
+
 float Font::CharAdvance(int32_t codepoint, float size) const {
     const Glyph* g = FindGlyph(codepoint);
     if (!g) {

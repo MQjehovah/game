@@ -69,7 +69,15 @@ struct Draw2DCmd {
         // Filled triangle with one color per vertex (Gouraud): vertex 1 =
         // (x,y)/(r,g,b,a), vertex 2 = (x2,y2)/(r2,g2,b2,a2), vertex 3 =
         // (w,h)/(r3,g3,b3,a3). Used for soft gradients (fog of war).
-        TriangleGradient
+        TriangleGradient,
+        // Two-stop gradient quad: color 1 = (r,g,b,a), color 2 =
+        // (r2,g2,b2,a2). Vertical top->bottom by default, left->right when
+        // `horizontal` is set.
+        RectGradient,
+        // Filled rounded rectangle (radius = corner radius) / stroked variant
+        // (thickness + radius). Used by HUD panels for soft cards and badges.
+        RoundedRect,
+        RoundedRectOutline
     };
     Kind kind = Kind::Rect;
     float x = 0.0f;
@@ -84,10 +92,12 @@ struct Draw2DCmd {
     float r2 = 1.0f, g2 = 1.0f, b2 = 1.0f, a2 = 1.0f;
     float r3 = 1.0f, g3 = 1.0f, b3 = 1.0f, a3 = 1.0f;
     float thickness = 1.0f;
+    float radius = 0.0f; // RoundedRect / RoundedRectOutline corner radius
     float size = 16.0f;
     bool centerX = false;
     bool centerY = false;
     bool filled = false; // Circle: filled vs ring
+    bool horizontal = false; // RectGradient: left->right instead of top->bottom
     gfx::TextureHandle texture; // sprite (DrawSprite); invalid = plain quad
     std::string text;
 };

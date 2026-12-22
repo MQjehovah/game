@@ -251,4 +251,37 @@ TEST(SystemCjkFontDynamicGlyphs) {
     CHECK(title.x > 60.0f);  // 3 CJK glyphs at 44px
     CHECK(button.x > 50.0f); // 4 CJK glyphs at 22px
     CHECK(button.x < 160.0f);
+
+    // Ink bounds drive vertical centering: ink height stays close to the font
+    // size and straddles the line-box middle instead of relying on ascent.
+    const gfx::Font::InkBounds ink = font.MeasureInkVertical("开始游戏", 22.0f);
+    const float inkH = ink.yMax - ink.yMin;
+    CHECK(inkH > 11.0f && inkH < 26.0f);
+    CHECK(ink.yMin > -2.0f && ink.yMax < 26.0f);
+
+    // Default text auto-fit: oversized text shrinks to the available box;
+    // comfortable text keeps its authored size.
+    const float fitted = ui::FitFontSize(font, "开始游戏开始游戏", 22.0f, 50.0f, 24.0f);
+    const float keep = ui::FitFontSize(font, "开始游戏", 22.0f, 400.0f, 80.0f);
+    CHECK(fitted < 22.0f && fitted >= 6.0f);
+    CHECK_NEAR(keep, 22.0f, 1e-4);
+
+    // A font-less hit-test layout must not cache zero-width auto labels: the
+    // next draw-time layout with the real font re-measures them.
+    ui::UiDocument doc;
+    doc.solver = "boxflex";
+    ui::UiNode* label = doc.root.AddChild(ui::UiNodeType::Label, "AutoLabel");
+    label->text = "开始游戏";
+    label->fontSize = 22.0f;
+    label->left.unit = ui::UiLength::Unit::Px;
+    label->left.value = 10.0f;
+    label->top.unit = ui::UiLength::Unit::Px;
+    label->top.value = 10.0f;
+    label->width.unit = ui::UiLength::Unit::Auto;
+    label->height.unit = ui::UiLength::Unit::Auto;
+    doc.MarkLayoutDirty();
+    doc.Layout({640.0f, 360.0f}, nullptr);
+    doc.Layout({640.0f, 360.0f}, &font);
+    CHECK(label->resolved.w > 20.0f);
+    CHECK(label->resolved.h > 10.0f);
 }

@@ -478,13 +478,16 @@ TEST(ScriptBindings2DCanvasAndData) {
       DrawRect(10, 20, 30, 40, 1, 0, 0, 0.5)
       DrawRectOutline(1, 2, 3, 4, 2, 0.5, 0.5, 0.5, 1)
       DrawText("hi", 5, 6, 18, 1, 1, 1, 1)
+      DrawRectGradient(10, 20, 30, 40, 1, 0, 0, 1, 0, 0, 1, 0.5, true)
+      DrawRoundedRect(2, 3, 40, 20, 6, 0.2, 0.3, 0.4, 0.8)
+      DrawRoundedRectOutline(2, 3, 40, 20, 6, 2, 0.9, 0.8, 0.5, 1)
       local t = ReadText("levels/a.json")
       assert(t == '{"ok":1}')
       assert(ReadText("missing") == "")
     )"));
 
-    CHECK_EQ(cmds.size(), 3u);
-    if (cmds.size() == 3u) {
+    CHECK_EQ(cmds.size(), 6u);
+    if (cmds.size() == 6u) {
         CHECK(cmds[0].kind == script::Draw2DCmd::Kind::Rect);
         CHECK_NEAR(cmds[0].x, 10.0f, 1e-5);
         CHECK_NEAR(cmds[0].w, 30.0f, 1e-5);
@@ -496,6 +499,23 @@ TEST(ScriptBindings2DCanvasAndData) {
         CHECK(cmds[2].kind == script::Draw2DCmd::Kind::Text);
         CHECK_EQ(cmds[2].text, std::string("hi"));
         CHECK_NEAR(cmds[2].size, 18.0f, 1e-5);
+
+        CHECK(cmds[3].kind == script::Draw2DCmd::Kind::RectGradient);
+        CHECK_NEAR(cmds[3].b, 0.0f, 1e-5);
+        CHECK_NEAR(cmds[3].r2, 0.0f, 1e-5);
+        CHECK_NEAR(cmds[3].b2, 1.0f, 1e-5);
+        CHECK_NEAR(cmds[3].a2, 0.5f, 1e-5);
+        CHECK(cmds[3].horizontal);
+
+        CHECK(cmds[4].kind == script::Draw2DCmd::Kind::RoundedRect);
+        CHECK_NEAR(cmds[4].radius, 6.0f, 1e-5);
+        CHECK_NEAR(cmds[4].g, 0.3f, 1e-5);
+        CHECK_NEAR(cmds[4].a, 0.8f, 1e-5);
+
+        CHECK(cmds[5].kind == script::Draw2DCmd::Kind::RoundedRectOutline);
+        CHECK_NEAR(cmds[5].radius, 6.0f, 1e-5);
+        CHECK_NEAR(cmds[5].thickness, 2.0f, 1e-5);
+        CHECK_NEAR(cmds[5].r, 0.9f, 1e-5);
     }
 }
 

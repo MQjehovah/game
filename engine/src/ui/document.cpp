@@ -440,17 +440,16 @@ void UiDocument::Draw(gfx::Renderer& renderer, const gfx::Font& font,
                 break;
             }
             case UiNodeType::Label: {
-                // Visual vertical centering: DrawText's centerY centers the
-                // font line box, but CJK ink occupies the upper part of it, so
-                // text ends up above the rect center. Use a baseline placed so
-                // the glyph ink sits centered instead.
-                const float scale = n.fontSize / static_cast<float>(font.BakedSize());
-                const float baseline =
-                    clip.y + clip.h * 0.5f + (font.Ascent() + font.Descent()) * 0.5f * scale;
+                // Default text adaptation: fit the label into its rect, then
+                // center the actual glyph ink (CJK and Latin alike) vertically
+                // and horizontally instead of relying on font ascent/descent.
+                const float fitSize =
+                    FitFontSize(font, n.text, n.fontSize, clip.w, clip.h);
                 // G3-5: rich text (["color:#..]..[/color]") renders per-segment
                 // colors; plain text draws exactly as before.
-                DrawRichLabel(renderer, font, n.text, {clip.x + clip.w * 0.5f, baseline},
-                              n.fontSize, n.color, /*centerX=*/true);
+                DrawRichLabel(renderer, font, n.text,
+                              {clip.x + clip.w * 0.5f, clip.y + clip.h * 0.5f},
+                              fitSize, n.color, /*centerX=*/true, /*centerY=*/true);
                 break;
             }
             case UiNodeType::Button: {
@@ -483,11 +482,11 @@ void UiDocument::Draw(gfx::Renderer& renderer, const gfx::Font& font,
                 renderer.DrawRectOutline(clip, focused ? 3.0f : 2.0f,
                                          (pressed || hovered || focused) ? borderOverride
                                                                          : n.borderColor);
-                const float scale = n.fontSize / static_cast<float>(font.BakedSize());
-                const float baseline =
-                    clip.y + clip.h * 0.5f + (font.Ascent() + font.Descent()) * 0.5f * scale;
-                renderer.DrawText(font, n.text, {clip.x + clip.w * 0.5f, baseline},
-                                  n.fontSize, {1, 1, 1, 1}, true, false);
+                const float fitSize =
+                    FitFontSize(font, n.text, n.fontSize, clip.w - 8.0f, clip.h - 4.0f);
+                renderer.DrawText(font, n.text,
+                                  {clip.x + clip.w * 0.5f, clip.y + clip.h * 0.5f},
+                                  fitSize, {1, 1, 1, 1}, true, true);
                 break;
             }
             case UiNodeType::Bar: {
@@ -540,9 +539,13 @@ UiNode* UiDocument::HitTest(const math::Vec2& p, const math::Vec2& viewportSize)
 
 void UiDocument::Layout(const math::Vec2& viewportSize, const gfx::Font* font) const {
     // B12: memoized -- unchanged documents and same-viewport double solves
-    // (Draw + HitTest in one frame) skip the tree walk entirely.
+    // (Draw + HitTest in one frame) skip the tree walk entirely. HitTest has
+    // no font, so a font-less solve only caches for other font-less callers:
+    // auto-sized text measured with the null font must be re-solved by Draw
+    // (otherwise width:"auto" labels collapse to zero width and disappear).
+    const bool hasFont = font != nullptr && font->Valid();
     if (!layoutDirty_ && layoutViewport_.x == viewportSize.x &&
-        layoutViewport_.y == viewportSize.y) {
+        layoutViewport_.y == viewportSize.y && (layoutHadFont_ || !hasFont)) {
         return;
     }
     // Pluggable strategy (layout_solver.hpp): "absolute" keeps the legacy
@@ -551,6 +554,7 @@ void UiDocument::Layout(const math::Vec2& viewportSize, const gfx::Font* font) c
     if (!s) s = AbsoluteLayoutSolver();
     s->Solve(const_cast<UiNode&>(root), viewportSize, FontTextMeasure(font));
     layoutDirty_ = false;
+    layoutHadFont_ = hasFont;
     layoutViewport_ = viewportSize;
 }
 

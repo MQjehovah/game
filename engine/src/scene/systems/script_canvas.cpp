@@ -7,6 +7,7 @@ namespace neon::scene {
 namespace {
 
 constexpr float kTau = 6.2831853072f;
+constexpr float kPi = 3.14159265358979323846f;
 
 // Thick line segment as two triangles (crisp at any angle, unlike rects).
 void DrawThickLine(gfx::Renderer& renderer, const math::Vec2& a, const math::Vec2& b,
@@ -19,6 +20,79 @@ void DrawThickLine(gfx::Renderer& renderer, const math::Vec2& a, const math::Vec
     const math::Vec2 p0 = a + off, p1 = a - off, p2 = b + off, p3 = b - off;
     renderer.DrawTriangle2D(p0, p1, p2, col);
     renderer.DrawTriangle2D(p1, p3, p2, col);
+}
+
+// Filled rounded rectangle: centre cross of four quads + four quarter-circle
+// corner fans. Screen space is y-down, so angle 0 = right, pi/2 = down.
+void FillRoundedRect(gfx::Renderer& renderer, float x, float y, float w, float h,
+                     float radius, const gfx::Color& col) {
+    if (w <= 0.0f || h <= 0.0f) return;
+    const float r = std::fmin(radius, std::fmin(w * 0.5f, h * 0.5f));
+    if (r <= 0.25f) {
+        renderer.DrawQuad({x, y}, {w, h}, col);
+        return;
+    }
+    renderer.DrawQuad({x + r, y}, {w - 2.0f * r, h}, col);
+    renderer.DrawQuad({x, y + r}, {r, h - 2.0f * r}, col);
+    renderer.DrawQuad({x + w - r, y + r}, {r, h - 2.0f * r}, col);
+    const math::Vec2 centers[4] = {
+        {x + r, y + r}, {x + w - r, y + r},
+        {x + w - r, y + h - r}, {x + r, y + h - r}};
+    const float starts[4] = {kPi, kPi * 1.5f, 0.0f, kPi * 0.5f};
+    const int seg = 8;
+    for (int c = 0; c < 4; ++c) {
+        const math::Vec2 ctr = centers[c];
+        float prevA = starts[c];
+        math::Vec2 prev{ctr.x + std::cos(prevA) * r, ctr.y + std::sin(prevA) * r};
+        for (int k = 1; k <= seg; ++k) {
+            const float a =
+                starts[c] + (kPi * 0.5f) * (static_cast<float>(k) / seg);
+            const math::Vec2 cur{ctr.x + std::cos(a) * r,
+                                 ctr.y + std::sin(a) * r};
+            renderer.DrawTriangle2D(ctr, prev, cur, col);
+            prev = cur;
+        }
+    }
+}
+
+// Rounded-rectangle stroke: four straight quads + quarter-circle arcs along
+// the centre line of the stroke.
+void StrokeRoundedRect(gfx::Renderer& renderer, float x, float y, float w, float h,
+                       float radius, float thickness, const gfx::Color& col) {
+    if (w <= 0.0f || h <= 0.0f || thickness <= 0.0f) return;
+    const float t = std::fmin(thickness, std::fmin(w, h) * 0.5f);
+    const float r = std::fmin(radius, std::fmin(w * 0.5f, h * 0.5f));
+    if (r <= 0.25f) {
+        renderer.DrawRectOutline({x, y, w, h}, t, col);
+        return;
+    }
+    if (w - 2.0f * r > 0.0f) {
+        renderer.DrawQuad({x + r, y}, {w - 2.0f * r, t}, col);
+        renderer.DrawQuad({x + r, y + h - t}, {w - 2.0f * r, t}, col);
+    }
+    if (h - 2.0f * r > 0.0f) {
+        renderer.DrawQuad({x, y + r}, {t, h - 2.0f * r}, col);
+        renderer.DrawQuad({x + w - t, y + r}, {t, h - 2.0f * r}, col);
+    }
+    const float rc = std::fmax(0.0f, r - t * 0.5f);
+    if (rc <= 0.01f) return;
+    const math::Vec2 centers[4] = {
+        {x + r, y + r}, {x + w - r, y + r},
+        {x + w - r, y + h - r}, {x + r, y + h - r}};
+    const float starts[4] = {kPi, kPi * 1.5f, 0.0f, kPi * 0.5f};
+    const int seg = 6;
+    for (int c = 0; c < 4; ++c) {
+        const math::Vec2 ctr = centers[c];
+        float prevA = starts[c];
+        math::Vec2 prev{ctr.x + std::cos(prevA) * rc, ctr.y + std::sin(prevA) * rc};
+        for (int k = 1; k <= seg; ++k) {
+            const float a =
+                starts[c] + (kPi * 0.5f) * (static_cast<float>(k) / seg);
+            const math::Vec2 cur{ctr.x + std::cos(a) * rc, ctr.y + std::sin(a) * rc};
+            DrawThickLine(renderer, prev, cur, t, col);
+            prev = cur;
+        }
+    }
 }
 
 } // namespace
@@ -95,6 +169,30 @@ void ScriptCanvas::Flush(gfx::Renderer& renderer, const gfx::Font& font2d) {
                 renderer.DrawTriangle2DColored({c.x, c.y}, {c.x2, c.y2}, {c.w, c.h},
                                                {c.r, c.g, c.b, c.a}, {c.r2, c.g2, c.b2, c.a2},
                                                {c.r3, c.g3, c.b3, c.a3});
+                break;
+            case script::Draw2DCmd::Kind::RectGradient: {
+                const gfx::Color c1{c.r, c.g, c.b, c.a};
+                const gfx::Color c2{c.r2, c.g2, c.b2, c.a2};
+                const math::Vec2 p0{c.x, c.y};
+                const math::Vec2 p1{c.x + c.w, c.y};
+                const math::Vec2 p2{c.x + c.w, c.y + c.h};
+                const math::Vec2 p3{c.x, c.y + c.h};
+                if (c.horizontal) {
+                    renderer.DrawTriangle2DColored(p0, p1, p2, c1, c2, c2);
+                    renderer.DrawTriangle2DColored(p0, p2, p3, c1, c2, c1);
+                } else {
+                    renderer.DrawTriangle2DColored(p0, p1, p2, c1, c1, c2);
+                    renderer.DrawTriangle2DColored(p0, p2, p3, c1, c2, c2);
+                }
+                break;
+            }
+            case script::Draw2DCmd::Kind::RoundedRect:
+                FillRoundedRect(renderer, c.x, c.y, c.w, c.h, c.radius,
+                                {c.r, c.g, c.b, c.a});
+                break;
+            case script::Draw2DCmd::Kind::RoundedRectOutline:
+                StrokeRoundedRect(renderer, c.x, c.y, c.w, c.h, c.radius,
+                                  c.thickness, {c.r, c.g, c.b, c.a});
                 break;
         }
     }

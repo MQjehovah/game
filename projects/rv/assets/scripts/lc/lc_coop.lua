@@ -3471,10 +3471,15 @@ function coopUpdate(dt)
 end
 
 local function drawBar(x, y, w, label, frac, r, g, b)
-  DrawText(label, x, y, 11, 0.82, 0.82, 0.76, 1)
-  DrawRect(x + 72, y + 1, w, 9, 0.10, 0.11, 0.13, 0.9)
-  DrawRect(x + 72, y + 1, w * clamp(frac, 0, 1), 9, r, g, b, 0.95)
-  DrawText(string.format("%.0f", frac * 100), x + 78 + w, y, 11, 0.85, 0.85, 0.78, 1)
+  local f = clamp(frac, 0, 1)
+  DrawText(label, x, y, 11, 0.84, 0.84, 0.78, 1)
+  if drawGaugeBar ~= nil then
+    drawGaugeBar(x + 72, y, w, 10, f, r, g, b, f < 0.25)
+  else
+    DrawRect(x + 72, y + 1, w, 9, 0.10, 0.11, 0.13, 0.9)
+    DrawRect(x + 72, y + 1, w * f, 9, r, g, b, 0.95)
+  end
+  DrawText(string.format("%.0f", frac * 100), x + 78 + w, y, 11, 0.88, 0.88, 0.80, 1)
 end
 
 -- 队友名字标签：把远端角色位置投影到屏幕，在头顶画 Pn 名字
@@ -3589,9 +3594,16 @@ function coopDrawHud()
   local vw = (vp and vp.w) or 1280
   local vh = (vp and vp.h) or 720
 
-  DrawRect(14, 14, 390, 416, 0.035, 0.045, 0.055, 0.90)
-  DrawRectOutline(14, 14, 390, 416, 0.52, 0.50, 0.40, 0.95)
-  DrawText("房车合作 · 主世界", 26, 24, 18, 0.98, 0.90, 0.68, 1)
+  if drawPanel ~= nil then
+    drawPanel(14, 14, 390, 416, {
+      radius = 12, accent = { 0.98, 0.86, 0.56 }, alpha = 0.90,
+    })
+  else
+    DrawRect(14, 14, 390, 416, 0.035, 0.045, 0.055, 0.90)
+    DrawRectOutline(14, 14, 390, 416, 0.52, 0.50, 0.40, 0.95)
+  end
+  DrawText("房车合作 · 主世界", 28, 24, 18, 0.99, 0.91, 0.70, 1)
+  DrawLine(28, 46, 14 + 390 - 16, 46, 1, 0.85, 0.76, 0.50, 0.25)
   DrawText(string.format("角色 %s   槽位 %d   客户端 %.0f", tostring(coop.role), coop.mySlot,
            coop.myClientId or 0), 26, 50, 11, 0.72, 0.74, 0.70, 1)
 

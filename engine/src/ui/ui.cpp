@@ -55,16 +55,41 @@ std::vector<RichSpan> ParseRichText(const std::string& text, const gfx::Color& b
 
 void DrawRichLabel(gfx::Renderer& renderer, const gfx::Font& font, const std::string& text,
                    const math::Vec2& pos, float size, const gfx::Color& baseColor,
-                   bool centerX) {
+                   bool centerX, bool centerY) {
     const std::vector<RichSpan> spans = ParseRichText(text, baseColor);
     float totalW = 0.0f;
-    for (const RichSpan& s : spans) totalW += font.Measure(s.text, size).x;
+    std::string plain;
+    for (const RichSpan& s : spans) {
+        totalW += font.Measure(s.text, size).x;
+        plain += s.text;
+    }
     float x = pos.x - (centerX ? totalW * 0.5f : 0.0f);
+    float top = pos.y;
+    if (centerY && font.Valid()) {
+        const gfx::Font::InkBounds ink = font.MeasureInkVertical(plain, size);
+        top -= (ink.yMin + ink.yMax) * 0.5f;
+    }
     for (const RichSpan& s : spans) {
         const float w = font.Measure(s.text, size).x;
-        renderer.DrawText(font, s.text, {x, pos.y}, size, s.color, false, false);
+        renderer.DrawText(font, s.text, {x, top}, size, s.color, false, false);
         x += w;
     }
+}
+
+float FitFontSize(const gfx::Font& font, const std::string& text, float baseSize,
+                  float availW, float availH) {
+    if (!font.Valid() || text.empty() || baseSize <= 0.0f) return baseSize;
+    gfx::Color baseColor{1.0f, 1.0f, 1.0f, 1.0f};
+    const std::vector<RichSpan> spans = ParseRichText(text, baseColor);
+    std::string plain;
+    for (const RichSpan& s : spans) plain += s.text;
+    if (plain.empty()) plain = text;
+    const math::Vec2 m = font.Measure(plain, baseSize);
+    float scale = 1.0f;
+    if (availW > 0.0f && m.x > availW) scale = std::min(scale, availW / m.x);
+    if (availH > 0.0f && m.y > availH) scale = std::min(scale, availH / m.y);
+    if (scale >= 1.0f) return baseSize;
+    return std::max(6.0f, baseSize * std::max(0.25f, scale));
 }
 
 void DrawLabel(gfx::Renderer& renderer, const Theme& theme, const std::string& text,

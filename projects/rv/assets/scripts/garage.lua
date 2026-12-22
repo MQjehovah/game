@@ -1753,6 +1753,7 @@ function on_update(ent, dt)
     if relayCard.t <= 0 then relayCard = nil end
   end
   if updateRelay ~= nil then updateRelay() end
+  if updateUiAnim ~= nil then updateUiAnim(dt) end
   if coopRole ~= nil then
     coopUpdate(dt)
     if updatePoiWindows then updatePoiWindows(dt) end

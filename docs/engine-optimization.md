@@ -125,6 +125,24 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.3k 本轮新增：HUD 视觉强化 + 文字垂直居中/默认自适应（engine + projects/rv）
+
+- 2D 脚本画布新增 `DrawRectGradient` / `DrawRoundedRect` / `DrawRoundedRectOutline`
+  三个图元（新增 `Draw2DCmd` Kind，`ScriptCanvas::Flush` 用三角形/圆角扇面细分实现，
+  仍走同一 2D 批次）；支持渐变玻璃面板、圆角卡片与圆角描边。
+- RV HUD 统一 `drawPanel` / `drawGaugeBar` / `drawRow` / `drawHotbarSlot` / `drawToast`：
+  圆角玻璃面板 + 双层投影 + 顶部高光 + 金色角标；状态/进度条加分段刻度、渐变、末端高光与
+  告警呼吸；交互提示 E 键帽滑入、toast 下滑淡入淡出、模态面板入场、小地图雷达环/房车光环、
+  罗盘刻度带、物品条与生存警告胶囊、菜单行高亮与列表圆角化；`updateUiAnim(dt)` 驱动动画时钟。
+- 修复文字垂直不居中根因：`DrawBatch2D::DrawText` 默认坐标统一为文字行顶部（与
+  `Font::Measure` / 脚本画布一致），新增 `Font::MeasureInkVertical` 按真实字形墨迹做
+  `centerY` 居中；RV `drawTextCentered` / `drawTextRight` 改为墨迹居中。
+  `UiDocument` 的 Label/Button 改用墨迹居中并新增 `ui::FitFontSize` 默认自动缩放适配节点矩形；
+  修复 `UiDocument::Layout` 记忆化未区分无字体 HitTest，导致 `width/height:auto` 文本首次 Draw
+  仍使用 0 宽布局的问题。
+- RV bench（180 帧，wet）：avg 13.02ms、稳态 total 7.03ms / scripts 1.30ms / draw.2d 0.53ms；
+  引擎单测 884/884；RV selftest 436 项 0 FAIL；GL smoke 0 失败。
+
 ### 2.3j 本轮新增：房车游戏性/导航与生存反馈（projects/rv）
 
 - 导航：`drawCompass` 泛化为驾驶/步行共用（原点/朝向/步行标记），新增 `compassMarkerX`

@@ -453,6 +453,74 @@ Value NativeDrawRect(IScriptHost& host, void* user) {
     return Value::Nil();
 }
 
+// DrawRectGradient(x,y,w,h, r1,g1,b1,a1, r2,g2,b2,a2 [, horizontal]):
+// two-stop gradient quad (top->bottom by default, left->right when the
+// optional 13th argument is true). Used for glass HUD panels and progress bars.
+Value NativeDrawRectGradient(IScriptHost& host, void* user) {
+    auto* ctx = static_cast<ScriptContext*>(user);
+    if (!ctx || !ctx->draw2d) return Value::Nil();
+    auto num = [&](int i, float def) {
+        return host.GetArg(i).type == Value::Type::Number
+                   ? static_cast<float>(host.GetArg(i).number)
+                   : def;
+    };
+    Draw2DCmd c;
+    c.kind = Draw2DCmd::Kind::RectGradient;
+    c.x = num(0, 0.0f);
+    c.y = num(1, 0.0f);
+    c.w = num(2, 10.0f);
+    c.h = num(3, 10.0f);
+    c.r = num(4, 1.0f); c.g = num(5, 1.0f); c.b = num(6, 1.0f); c.a = num(7, 1.0f);
+    c.r2 = num(8, 1.0f); c.g2 = num(9, 1.0f); c.b2 = num(10, 1.0f); c.a2 = num(11, 1.0f);
+    c.horizontal = host.GetArg(12).type == Value::Type::Bool &&
+                   host.GetArg(12).boolean;
+    ctx->draw2d->push_back(std::move(c));
+    return Value::Nil();
+}
+
+// DrawRoundedRect(x,y,w,h,radius, r,g,b,a): filled rounded rectangle.
+Value NativeDrawRoundedRect(IScriptHost& host, void* user) {
+    auto* ctx = static_cast<ScriptContext*>(user);
+    if (!ctx || !ctx->draw2d) return Value::Nil();
+    auto num = [&](int i, float def) {
+        return host.GetArg(i).type == Value::Type::Number
+                   ? static_cast<float>(host.GetArg(i).number)
+                   : def;
+    };
+    Draw2DCmd c;
+    c.kind = Draw2DCmd::Kind::RoundedRect;
+    c.x = num(0, 0.0f);
+    c.y = num(1, 0.0f);
+    c.w = num(2, 10.0f);
+    c.h = num(3, 10.0f);
+    c.radius = num(4, 0.0f);
+    c.r = num(5, 1.0f); c.g = num(6, 1.0f); c.b = num(7, 1.0f); c.a = num(8, 1.0f);
+    ctx->draw2d->push_back(std::move(c));
+    return Value::Nil();
+}
+
+// DrawRoundedRectOutline(x,y,w,h,radius,thickness, r,g,b,a): rounded stroke.
+Value NativeDrawRoundedRectOutline(IScriptHost& host, void* user) {
+    auto* ctx = static_cast<ScriptContext*>(user);
+    if (!ctx || !ctx->draw2d) return Value::Nil();
+    auto num = [&](int i, float def) {
+        return host.GetArg(i).type == Value::Type::Number
+                   ? static_cast<float>(host.GetArg(i).number)
+                   : def;
+    };
+    Draw2DCmd c;
+    c.kind = Draw2DCmd::Kind::RoundedRectOutline;
+    c.x = num(0, 0.0f);
+    c.y = num(1, 0.0f);
+    c.w = num(2, 10.0f);
+    c.h = num(3, 10.0f);
+    c.radius = num(4, 0.0f);
+    c.thickness = num(5, 1.0f);
+    c.r = num(6, 1.0f); c.g = num(7, 1.0f); c.b = num(8, 1.0f); c.a = num(9, 1.0f);
+    ctx->draw2d->push_back(std::move(c));
+    return Value::Nil();
+}
+
 // DrawSprite(path, x, y, w, h): textured quad. The runtime resolves `path`
 // against the project/pack asset root (assets/sprites/*.png). When the
 // texture cannot be loaded the command still draws a plain quad with the
@@ -2637,6 +2705,9 @@ void RegisterEngineBindings(IScriptHost& host, ScriptContext& ctx) {
     host.Register("OverlapBox", &NativeOverlapBox, &ctx);
     host.Register("BindPlayerToClient", &NativeBindPlayerToClient, &ctx);
     host.Register("DrawRect", &NativeDrawRect, &ctx);
+    host.Register("DrawRectGradient", &NativeDrawRectGradient, &ctx);
+    host.Register("DrawRoundedRect", &NativeDrawRoundedRect, &ctx);
+    host.Register("DrawRoundedRectOutline", &NativeDrawRoundedRectOutline, &ctx);
     host.Register("DrawSprite", &NativeDrawSprite, &ctx);
     host.Register("DrawLine", &NativeDrawLine, &ctx);
     host.Register("DrawCircle", &NativeDrawCircle, &ctx);

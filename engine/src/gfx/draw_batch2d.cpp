@@ -137,33 +137,18 @@ void DrawBatch2D::DrawTriangle2DColored(const math::Vec2& a, const math::Vec2& b
 void DrawBatch2D::DrawText(const Font& font, const std::string& text, const math::Vec2& pos,
                            float size, const Color& color, bool centerX, bool centerY) {
     if (!font.Valid() || text.empty()) return;
-    math::Vec2 p = pos;
     const float scale = size / static_cast<float>(font.bakedSize_);
-    if (centerX || centerY) {
-        if (centerX) p.x -= font.Measure(text, size).x * 0.5f;
-        if (centerY) {
-            // Center on the actual GLYPH INK, not the font's line box: the line
-            // box carries ascent/descent leading, so using it leaves CJK/latin
-            // text visibly off-centre inside UI rectangles.
-            float inkMin = 0.0f, inkMax = 0.0f;
-            bool haveInk = false;
-            float lineY = 0.0f;
-            const char* pit = text.data();
-            const char* pend = pit + text.size();
-            while (pit < pend) {
-                int32_t cp = DecodeUTF8Next(pit, pend);
-                if (cp == 0) continue;
-                if (cp == '\n') { lineY += font.LineHeight(size); continue; }
-                const Font::Glyph* g = font.FindGlyph(cp);
-                if (!g) continue;
-                const float top = lineY + g->yoff * scale;
-                const float bot = lineY + g->yoff2 * scale;
-                if (!haveInk || top < inkMin) inkMin = top;
-                if (!haveInk || bot > inkMax) inkMax = bot;
-                haveInk = true;
-            }
-            if (haveInk) p.y -= (inkMin + inkMax) * 0.5f;
-        }
+    const float ascent = font.Ascent() * scale;
+    math::Vec2 p = pos;
+    if (centerX) p.x -= font.Measure(text, size).x * 0.5f;
+    // Default anchor is the TOP of the line box (matching Font::Measure and the
+    // script-canvas DrawText convention). With centerY, the actual glyph ink
+    // block is centered on pos.y so mixed CJK/Latin labels sit optically
+    // centered regardless of the font's ascent/descent split.
+    float anchorTop = p.y;
+    if (centerY) {
+        const Font::InkBounds ink = font.MeasureInkVertical(text, size);
+        anchorTop = p.y - (ink.yMin + ink.yMax) * 0.5f;
     }
     float cursorX = 0.0f;
     float cursorY = 0.0f;
@@ -184,8 +169,11 @@ void DrawBatch2D::DrawText(const Font& font, const std::string& text, const math
             g = font.FindGlyph(cp);
         }
         if (!g) continue;
-        math::Vec2 a{p.x + cursorX + g->xoff * scale, p.y + cursorY + g->yoff * scale};
-        math::Vec2 b{p.x + cursorX + g->xoff2 * scale, p.y + cursorY + g->yoff2 * scale};
+        const float glyphX = p.x + cursorX + g->xoff * scale;
+        const float glyphTop = anchorTop + cursorY + ascent + g->yoff * scale;
+        const float glyphBottom = anchorTop + cursorY + ascent + g->yoff2 * scale;
+        math::Vec2 a{glyphX, glyphTop};
+        math::Vec2 b{glyphX + (g->xoff2 - g->xoff) * scale, glyphBottom};
         PushQuad(a, {b.x, a.y}, b, {a.x, b.y}, color, {g->u0, g->v0}, {g->u1, g->v1},
                  font.Atlas(), BlendMode::Alpha);
         cursorX += g->advance * scale;

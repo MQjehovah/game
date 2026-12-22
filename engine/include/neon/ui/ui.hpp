@@ -80,10 +80,15 @@ struct RichSpan {
 };
 std::vector<RichSpan> ParseRichText(const std::string& text, const gfx::Color& baseColor);
 // Draws a rich label: each span in its own color, laid out left-to-right on one
-// baseline; `centerX` centers the combined width around pos.x.
+// line; `centerX` centers the combined width around pos.x, `centerY` centers
+// the combined ink block vertically around pos.y.
 void DrawRichLabel(gfx::Renderer& renderer, const gfx::Font& font, const std::string& text,
                    const math::Vec2& pos, float size, const gfx::Color& baseColor,
-                   bool centerX = false);
+                   bool centerX = false, bool centerY = false);
+// Auto-fit text size by default: shrinks `baseSize` until the (plain or rich)
+// text fits inside availW x availH. Returns `baseSize` unchanged when it fits.
+float FitFontSize(const gfx::Font& font, const std::string& text, float baseSize,
+                  float availW, float availH);
 void DrawPanel(gfx::Renderer& renderer, const Theme& theme, const math::Rect2& rect);
 bool DrawButton(gfx::Renderer& renderer, const Theme& theme, const std::string& label,
                 const math::Rect2& rect, const platform::IInput& input, bool enabled = true);

@@ -1506,18 +1506,38 @@ TEST(ScriptCanvasStandalone) {
     text.size = 16.0f;
     canvas.Add(text);
 
-    CHECK(!canvas.Empty());
-    CHECK_EQ(canvas.Count(), 3u);
-    CHECK_EQ(cmds->size(), 3u); // same buffer as Add
+    script::Draw2DCmd grad;
+    grad.kind = script::Draw2DCmd::Kind::RectGradient;
+    grad.x = 4.0f; grad.y = 5.0f; grad.w = 30.0f; grad.h = 12.0f;
+    grad.a = 0.9f; grad.a2 = 0.1f;
+    canvas.Add(grad);
 
-    // Flush into a headless renderer: Rect/RectOutline push overlay quads, Text
-    // is skipped (invalid default font). No window/GPU needed.
+    script::Draw2DCmd rounded;
+    rounded.kind = script::Draw2DCmd::Kind::RoundedRect;
+    rounded.x = 4.0f; rounded.y = 5.0f; rounded.w = 30.0f; rounded.h = 12.0f;
+    rounded.radius = 4.0f;
+    canvas.Add(rounded);
+
+    script::Draw2DCmd roundedOutline;
+    roundedOutline.kind = script::Draw2DCmd::Kind::RoundedRectOutline;
+    roundedOutline.x = 4.0f; roundedOutline.y = 5.0f;
+    roundedOutline.w = 30.0f; roundedOutline.h = 12.0f;
+    roundedOutline.radius = 4.0f;
+    roundedOutline.thickness = 1.5f;
+    canvas.Add(roundedOutline);
+
+    CHECK(!canvas.Empty());
+    CHECK_EQ(canvas.Count(), 6u);
+    CHECK_EQ(cmds->size(), 6u); // same buffer as Add
+
+    // Flush into a headless renderer: Rect/RectOutline/rounded/gradient push
+    // overlay primitives, Text is skipped (invalid default font). No window/GPU.
     gfx::Renderer renderer;
     renderer.AttachBackendForTesting(std::make_unique<test::NullBackend>());
     gfx::Font font;
     CHECK(!font.Valid());
     canvas.Flush(renderer, font);
-    CHECK_EQ(canvas.Count(), 3u); // Flush does not consume the buffer
+    CHECK_EQ(canvas.Count(), 6u); // Flush does not consume the buffer
 
     canvas.Begin();
     CHECK(canvas.Empty());

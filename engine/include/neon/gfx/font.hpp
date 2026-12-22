@@ -60,6 +60,16 @@ public:
     math::Vec2 Measure(const std::string& text, float size) const;
     float CharAdvance(int32_t codepoint, float size) const;
 
+    // Actual glyph ink bounds relative to the top of the line box (y grows
+    // down). Unlike Measure(), which reports the full line height, this covers
+    // only drawn ink so callers can vertically center text inside widgets
+    // regardless of font ascent/descent or CJK vs Latin glyph shapes.
+    struct InkBounds {
+        float yMin = 0.0f;
+        float yMax = 0.0f;
+    };
+    InkBounds MeasureInkVertical(const std::string& text, float size) const;
+
     // DYNAMIC GLYPHS (Godot-style): rasterizes `codepoint` into the font's
     // atlas on demand and uploads it, so any text renders without declaring a
     // character list upfront. No-op when the codepoint is already present or
