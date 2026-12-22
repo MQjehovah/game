@@ -138,7 +138,10 @@ void Renderer::ApplyMaterial(const Material& material, const math::Mat4& mvp,
         // is identical across every draw in a frame -- upload it once per
         // PROGRAM (uniform locations are per-program), so alternating shaders
         // in the draw stream no longer re-upload the whole block per draw.
-        if (sceneUniformProgramStamps_.size() > 64) sceneUniformProgramStamps_.clear();
+        // Dense per-shader stamp table: one vector index per draw instead of an
+        // unordered_map lookup in the hot material path.
+        if (shader.id >= sceneUniformProgramStamps_.size())
+            sceneUniformProgramStamps_.resize(static_cast<size_t>(shader.id) + 1, 0);
         uint64_t& appliedStamp = sceneUniformProgramStamps_[shader.id];
         if (appliedStamp != sceneUniformStamp_) {
             appliedStamp = sceneUniformStamp_;
@@ -147,7 +150,39 @@ void Renderer::ApplyMaterial(const Material& material, const math::Mat4& mvp,
     }
 }
 
+namespace {
+// Static uniform-name tables: constructing "uPointPos[" + i + "]" / shadow
+// names with std::string on every program's first draw allocated dozens of
+// small strings per frame. The arrays mirror the UBO layout exactly.
+constexpr const char* kPointPosNames[SceneState::kMaxPointLights] = {
+    "uPointPos[0]", "uPointPos[1]", "uPointPos[2]", "uPointPos[3]",
+    "uPointPos[4]", "uPointPos[5]", "uPointPos[6]", "uPointPos[7]"};
+constexpr const char* kPointColorNames[SceneState::kMaxPointLights] = {
+    "uPointColor[0]", "uPointColor[1]", "uPointColor[2]", "uPointColor[3]",
+    "uPointColor[4]", "uPointColor[5]", "uPointColor[6]", "uPointColor[7]"};
+constexpr const char* kPointRadiusNames[SceneState::kMaxPointLights] = {
+    "uPointRadius[0]", "uPointRadius[1]", "uPointRadius[2]", "uPointRadius[3]",
+    "uPointRadius[4]", "uPointRadius[5]", "uPointRadius[6]", "uPointRadius[7]"};
+constexpr const char* kSpotPosNames[SceneState::kMaxSpotLights] = {
+    "uSpotPos[0]", "uSpotPos[1]", "uSpotPos[2]", "uSpotPos[3]"};
+constexpr const char* kSpotDirNames[SceneState::kMaxSpotLights] = {
+    "uSpotDir[0]", "uSpotDir[1]", "uSpotDir[2]", "uSpotDir[3]"};
+constexpr const char* kSpotColorNames[SceneState::kMaxSpotLights] = {
+    "uSpotColor[0]", "uSpotColor[1]", "uSpotColor[2]", "uSpotColor[3]"};
+constexpr const char* kSpotRadiusNames[SceneState::kMaxSpotLights] = {
+    "uSpotRadius[0]", "uSpotRadius[1]", "uSpotRadius[2]", "uSpotRadius[3]"};
+constexpr const char* kSpotCosInnerNames[SceneState::kMaxSpotLights] = {
+    "uSpotCosInner[0]", "uSpotCosInner[1]", "uSpotCosInner[2]", "uSpotCosInner[3]"};
+constexpr const char* kSpotCosOuterNames[SceneState::kMaxSpotLights] = {
+    "uSpotCosOuter[0]", "uSpotCosOuter[1]", "uSpotCosOuter[2]", "uSpotCosOuter[3]"};
+constexpr const char* kPointShadowNames[ShadowSystem::kShadowPointLights * 6] = {
+    "uPointShadowMap0", "uPointShadowMap1", "uPointShadowMap2", "uPointShadowMap3",
+    "uPointShadowMap4", "uPointShadowMap5", "uPointShadowMap6", "uPointShadowMap7",
+    "uPointShadowMap8", "uPointShadowMap9", "uPointShadowMap10", "uPointShadowMap11"};
+} // namespace
+
 void Renderer::ApplySceneUniforms(ShaderHandle shader) {
+    (void)shader;
     backend_->SetUniformVec3("uCamPos", sceneState_.CamPos());
     // Monotonic clock for animated materials (water waves). Per-program upload
     // (uniform locations are per-program); VK writes the shared UBO.
@@ -163,24 +198,26 @@ void Renderer::ApplySceneUniforms(ShaderHandle shader) {
     backend_->SetUniformVec3("uAmbientGroundColor",
                              {groundColor.r, groundColor.g, groundColor.b});
     backend_->SetUniformInt("uGammaCorrect", gammaCorrect_ ? 1 : 0);
-    backend_->SetUniformInt("uPointCount", sceneState_.PointCount());
-    for (int i = 0; i < sceneState_.PointCount(); ++i) {
-        std::string suffix = "[" + std::to_string(i) + "]";
-        backend_->SetUniformVec3(("uPointPos" + suffix).c_str(), sceneState_.PointPos()[i]);
+    const int pointCount =
+        std::min(sceneState_.PointCount(), static_cast<int>(SceneState::kMaxPointLights));
+    backend_->SetUniformInt("uPointCount", pointCount);
+    for (int i = 0; i < pointCount; ++i) {
+        backend_->SetUniformVec3(kPointPosNames[i], sceneState_.PointPos()[i]);
         const Color& pc = sceneState_.PointColor()[i];
-        backend_->SetUniformVec3(("uPointColor" + suffix).c_str(), {pc.r, pc.g, pc.b});
-        backend_->SetUniformFloat(("uPointRadius" + suffix).c_str(), sceneState_.PointRadius()[i]);
+        backend_->SetUniformVec3(kPointColorNames[i], {pc.r, pc.g, pc.b});
+        backend_->SetUniformFloat(kPointRadiusNames[i], sceneState_.PointRadius()[i]);
     }
-    backend_->SetUniformInt("uSpotCount", sceneState_.SpotCount());
-    for (int i = 0; i < sceneState_.SpotCount(); ++i) {
-        std::string suffix = "[" + std::to_string(i) + "]";
-        backend_->SetUniformVec3(("uSpotPos" + suffix).c_str(), sceneState_.SpotPos()[i]);
-        backend_->SetUniformVec3(("uSpotDir" + suffix).c_str(), sceneState_.SpotDir()[i]);
+    const int spotCount =
+        std::min(sceneState_.SpotCount(), static_cast<int>(SceneState::kMaxSpotLights));
+    backend_->SetUniformInt("uSpotCount", spotCount);
+    for (int i = 0; i < spotCount; ++i) {
+        backend_->SetUniformVec3(kSpotPosNames[i], sceneState_.SpotPos()[i]);
+        backend_->SetUniformVec3(kSpotDirNames[i], sceneState_.SpotDir()[i]);
         const Color& sc = sceneState_.SpotColor()[i];
-        backend_->SetUniformVec3(("uSpotColor" + suffix).c_str(), {sc.r, sc.g, sc.b});
-        backend_->SetUniformFloat(("uSpotRadius" + suffix).c_str(), sceneState_.SpotRadius()[i]);
-        backend_->SetUniformFloat(("uSpotCosInner" + suffix).c_str(), sceneState_.SpotCosInner()[i]);
-        backend_->SetUniformFloat(("uSpotCosOuter" + suffix).c_str(), sceneState_.SpotCosOuter()[i]);
+        backend_->SetUniformVec3(kSpotColorNames[i], {sc.r, sc.g, sc.b});
+        backend_->SetUniformFloat(kSpotRadiusNames[i], sceneState_.SpotRadius()[i]);
+        backend_->SetUniformFloat(kSpotCosInnerNames[i], sceneState_.SpotCosInner()[i]);
+        backend_->SetUniformFloat(kSpotCosOuterNames[i], sceneState_.SpotCosOuter()[i]);
     }
     backend_->SetUniformVec3("uPlayerLightPos", sceneState_.PlayerLightPos());
     const Color& plc = sceneState_.PlayerLightColor();
@@ -236,13 +273,12 @@ void Renderer::ApplySceneUniforms(ShaderHandle shader) {
                              {1.0f / static_cast<float>(ShadowSystem::kPointShadowSize),
                               1.0f / static_cast<float>(ShadowSystem::kPointShadowSize)});
     const TextureHandle* pointShadowTex = shadowSystem_.PointShadowDepthTex();
-    for (int li = 0; li < ShadowSystem::kShadowPointLights; ++li) {
-        for (int face = 0; face < 6; ++face) {
-            const int slot = 8 + li * 6 + face;
-            const std::string name = "uPointShadowMap" + std::to_string(li * 6 + face);
-            if (li < psLightCount) backend_->BindTexture(slot, pointShadowTex[li * 6 + face]);
-            backend_->SetUniformInt(name.c_str(), slot);
-        }
+    constexpr int kPointShadowCubemaps = ShadowSystem::kShadowPointLights * 6;
+    for (int i = 0; i < kPointShadowCubemaps; ++i) {
+        const int slot = 8 + i;
+        const int light = i / 6;
+        if (light < psLightCount) backend_->BindTexture(slot, pointShadowTex[i]);
+        backend_->SetUniformInt(kPointShadowNames[i], slot);
     }
 
     // IBL environment maps (texture units 20..22): irradiance, prefiltered

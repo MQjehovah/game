@@ -807,7 +807,7 @@ private:
     // track the applied stamp PER PROGRAM (uniform locations are per-program)
     // so alternating shaders (lit / lit-instanced / skinned) do not re-upload
     // the whole block on every draw. Cleared when it grows past shader churn.
-    std::unordered_map<uint32_t, uint64_t> sceneUniformProgramStamps_;
+    std::vector<uint64_t> sceneUniformProgramStamps_;
 
     // Renderer-owned targets (HDR scene, MSAA scene, resolved depth, velocity,
     // planar reflection, opaque-scene grab) all live in transientTargets_:

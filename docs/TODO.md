@@ -217,6 +217,8 @@
   增益与空间声像；`SetBusVolume` 对已在播声音立即生效；单测 884/884。
 - **2026-12-22 网络 delta 快照（B13）**：协议 v8 `MsgSnapshotDelta`，服务端基线管理
   + 完整/分片回退，客户端合并；`--delta-snapshots` 开关；单测 884/884。
+- **2026-12-22 渲染热路径/AOI**：scene uniform 名称静态表、shader stamp dense 表；
+  AOI 网格重建 vector 去重 + unordered_map 单元；单测 884/884、smoke 0 失败。
 
 ---
 

@@ -1,7 +1,7 @@
 #pragma once
 
 #include <cstdint>
-#include <map>
+#include <unordered_map>
 #include <vector>
 
 namespace neon::server {
@@ -59,8 +59,10 @@ public:
 
 private:
     float cellSize_ = kDefaultCellSize;
-    // cells_[cz][cx] -> entity ids in that cell (ascending id order).
-    std::map<int64_t, std::map<int64_t, std::vector<uint64_t>>> cells_;
+    // cells_[cz][cx] -> entity ids in that cell (ascending id order). Hash
+    // maps keep the per-snapshot rebuild cheap; InterestSet still walks the
+    // fixed (2r+1)^2 cell offsets, so output order stays deterministic.
+    std::unordered_map<int64_t, std::unordered_map<int64_t, std::vector<uint64_t>>> cells_;
 };
 
 } // namespace neon::server

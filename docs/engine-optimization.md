@@ -125,6 +125,15 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.3h 本轮新增：渲染热路径去分配 + AOI 网格重建优化
+
+- `Renderer::ApplySceneUniforms` 点光/聚光/点阴影 uniform 名称改为静态表，消除每个
+  program 每帧构造大量 `std::string` 的分配；`sceneUniformProgramStamps_` 改为按
+  shader id 直接索引的 vector，draw 热路径不再查 `unordered_map`。
+- `AoiGrid::Update` 用临时 vector + `stable_sort` 去重替代 `std::map` 节点分配，
+  单元网格改用 `unordered_map` 存储；`InterestSet` 仍按固定偏移遍历保持输出顺序
+  确定性。单测 884/884、编辑器 smoke 0 失败。
+
 ### 2.3g 本轮新增：网络 delta 快照（B13，协议 v8）
 
 - 协议 v8 新增 `MsgSnapshotDelta{tick, baseTick, removedIds, entities}`：只发自

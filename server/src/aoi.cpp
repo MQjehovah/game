@@ -1,5 +1,6 @@
 #include "aoi.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace neon::server {
@@ -17,13 +18,20 @@ void AoiGrid::SetCellSize(float cellSize) {
 
 void AoiGrid::Update(const std::vector<Entry>& entities) {
     cells_.clear();
-    // Deduplicate ids: the last entry for an id wins. Sorting by id also gives
-    // cells a deterministic ascending-id order regardless of input order.
-    std::map<uint64_t, Entry> uniq;
-    for (const Entry& e : entities) uniq[e.id] = e;
-    for (const auto& kv : uniq) {
-        const Entry& e = kv.second;
-        cells_[CellCoord(e.z, cellSize_)][CellCoord(e.x, cellSize_)].push_back(e.id);
+    // Deduplicate ids (last entry wins) via a sorted vector + stable sort, then
+    // bin once: avoids the node allocations of a temporary std::map per tick
+    // while keeping ascending-id order inside every cell.
+    std::vector<Entry> sorted = entities;
+    std::stable_sort(sorted.begin(), sorted.end(),
+                     [](const Entry& a, const Entry& b) { return a.id < b.id; });
+    cells_.reserve(sorted.size() / 4 + 1);
+    for (size_t i = 0; i < sorted.size();) {
+        size_t j = i + 1;
+        while (j < sorted.size() && sorted[j].id == sorted[i].id) ++j;
+        const Entry& e = sorted[j - 1]; // last entry for duplicate id wins
+        auto& column = cells_[CellCoord(e.z, cellSize_)];
+        column[CellCoord(e.x, cellSize_)].push_back(e.id);
+        i = j;
     }
 }
 
