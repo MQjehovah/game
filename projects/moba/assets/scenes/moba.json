@@ -73,7 +73,8 @@
             "metallic": 0,
             "roughness": 0.8999999761581421
           },
-          "meshKey": "gltf:assets/models/sr/sr_map.glb"
+          "meshKey": "gltf:assets/models/sr/sr_map.glb",
+          "castShadow": false
         },
         "transform": {
           "pos": [0,0,0],

@@ -125,6 +125,17 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.3p 修复：MOBA 地图投射出大片未知阴影（projects/moba）
+
+- 现象：对局中路面出现与附近物体对不上的大块锐边暗影（截图位于中路 Riven 附近）。
+- 根因：`sr_map.glb` 把地形、岩壁与低模树冠合并为一个网格实体；场景默认
+  `castShadow=true`，整张地图参与 CSM 阴影投射，低角度太阳（36° 仰角）把远处/高处
+  树冠与岩壁拉成长达 ~1.4× 高度的多边形大阴影覆盖到中路。
+- 修复：`moba.json` 的 `SummonersRift` 网格设置 `"castShadow": false`（仅作为接收面，
+  保留贴图明暗），英雄/防御塔/小兵/野怪仍正常投射落地阴影；地图环境不再出现未知大阴影。
+- 验证：standalone MOBA 820 tick 自动对局 0 脚本错误；截图确认空地/中路无异常阴影，
+  单位与防御塔阴影仍贴合地面。
+
 ### 2.3o 修复：MOBA 人物/防御塔/地面指示器悬空（engine + projects/moba）
 
 - 根因：`separateUnits()` 每帧统一调用 `SetPosition(u.ent, { x=px, y=0, z=pz })`，把
