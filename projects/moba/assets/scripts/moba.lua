@@ -9,16 +9,28 @@ local BLUE, RED = 1, 2
 local TEAM_NAME = { [BLUE] = "蓝方", [RED] = "红方" }
 local TEAM_COLOR = { [BLUE] = { 0.30, 0.55, 1.0 }, [RED] = { 1.0, 0.38, 0.30 } }
 
+-- 坐标按 sr_map.glb 旋转 -45° 后的真实地形特征标定（见 tools/bake_moba_ground.py）：
+--   * 中路防御塔石质基座（地图贴图圆环）：蓝外塔(-5.1,-13.4)、蓝内塔(-0.5,-23.0)、
+--     红外塔(2.9,11.6)、红内塔(-1.5,24.7)；基地入口塔座约 (0.3,-37.5)/(−0.5,36.9)。
+--   * 基地石台 nexus 区域约 z=-58 / +58，出生泉水在其后方台阶高台（z≈-66 / +66）；兵营位于高地塔与 nexus 之间。
 local MAP = {
-    base = { [BLUE] = { x = 0, z = -70 }, [RED] = { x = 0, z = 70 } },
-    spawn = { [BLUE] = { x = 0, z = -58 }, [RED] = { x = 0, z = 58 } },
+    base = { [BLUE] = { x = -1, z = -58 }, [RED] = { x = 1, z = 58 } },
+    spawn = { [BLUE] = { x = -1, z = -66 }, [RED] = { x = 1, z = 66 } },
     towers = {
-        [BLUE] = { { x = 0, z = -46 }, { x = 0, z = -30 } },
-        [RED] = { { x = 0, z = 46 }, { x = 0, z = 30 } },
+        [BLUE] = {
+            { key = "outer", x = -5.1, z = -13.4 },
+            { key = "inner", x = -0.5, z = -23.0 },
+            { key = "base", x = 0.3, z = -37.5 },
+        },
+        [RED] = {
+            { key = "outer", x = 2.9, z = 11.6 },
+            { key = "inner", x = -1.5, z = 24.7 },
+            { key = "base", x = -0.5, z = 36.9 },
+        },
     },
     inhibitors = {
-        [BLUE] = { { x = 0, z = -62 } },
-        [RED] = { { x = 0, z = 62 } },
+        [BLUE] = { { x = -1, z = -44 } },
+        [RED] = { { x = 1, z = 44 } },
     },
 }
 
@@ -123,6 +135,7 @@ local firstBlood = false
 local shopFilter = "rec"
 -- 目标（小龙/大龙）击杀统计与商店悬停物品（全局以避免耗尽主块 local 上限）
 objectiveKills = { dragon = { [BLUE] = 0, [RED] = 0 }, baron = { [BLUE] = 0, [RED] = 0 } }
+towerKills = { [BLUE] = 0, [RED] = 0 }
 shopHoverId = nil
 local elapsed = 0
 local netStateTimer = 0
@@ -510,7 +523,7 @@ local function spawnMinion(kind, team, x, z)
     return u
 end
 
-local function spawnStructure(kind, team, x, z)
+local function spawnStructure(kind, team, x, z, tier)
     local suffix = (team == BLUE) and "blue" or "red"
     local prefab
     if kind == "nexus" then prefab = "struct_nexus_" .. suffix
@@ -538,8 +551,9 @@ local function spawnStructure(kind, team, x, z)
         }
         SetPosition(ent, { x = x, y = groundY(x, z), z = z })
     else
+        local tierName = ({ outer = "外塔", inner = "内塔", base = "高地塔" })[tier or ""] or "防御塔"
         u = {
-            id = nid(), ent = ent, kind = "tower", team = team, name = "防御塔",
+            id = nid(), ent = ent, kind = "tower", team = team, name = tierName, tier = tier,
             x = x, z = z, h = 7.4, radius = 1.3, hp = TOWER_HP, maxHp = TOWER_HP,
             ad = 95, range = 9.0, speed = 0, atkPeriod = 1.25, atkTimer = 0,
             armor = 40, mr = 40,
@@ -892,7 +906,12 @@ local function killUnit(u, source)
     elseif u.kind == "tower" then
         local kn = (source ~= nil and source.name) or "?"
         local bad = (playerHero ~= nil and u.team == playerHero.team)
-        announce("防御塔已被摧毁", TEAM_NAME[u.team] .. " · " .. kn, bad and "bad" or "good", 2.8)
+        local killerTeam = (source ~= nil and source.team ~= 0) and source.team or (3 - u.team)
+        if towerKills ~= nil then
+            towerKills[killerTeam] = (towerKills[killerTeam] or 0) + 1
+        end
+        announce((u.name or "防御塔") .. "已被摧毁", TEAM_NAME[u.team] .. " · " .. kn,
+                 bad and "bad" or "good", 2.8)
         killFeed[#killFeed + 1] = { killer = kn, victim = u.name,
             col = TEAM_COLOR[3 - u.team], t = elapsed, notice = true }
         if #killFeed > 6 then table.remove(killFeed, 1) end
@@ -2822,6 +2841,7 @@ function on_start(e)
     shopOpen = false
     shopHoverId = nil
     objectiveKills = { dragon = { [BLUE] = 0, [RED] = 0 }, baron = { [BLUE] = 0, [RED] = 0 } }
+    towerKills = { [BLUE] = 0, [RED] = 0 }
     camEnt = FindNamedEntity("Main Camera")
     SELECT = {}
     for name, _ in pairs(ROSTER) do SELECT[#SELECT + 1] = name end
@@ -2834,7 +2854,7 @@ function on_start(e)
     for _, team in ipairs({ BLUE, RED }) do
         spawnStructure("nexus", team, MAP.base[team].x, MAP.base[team].z)
         for _, t in ipairs(MAP.towers[team]) do
-            spawnStructure("tower", team, t.x, t.z)
+            spawnStructure("tower", team, t.x, t.z, t.key)
         end
         for _, b in ipairs(MAP.inhibitors[team]) do
             spawnStructure("inhibitor", team, b.x, b.z)
@@ -2859,6 +2879,7 @@ function chooseChampion(name)
     shopFilter = "rec"
     shopHoverId = nil
     objectiveKills = { dragon = { [BLUE] = 0, [RED] = 0 }, baron = { [BLUE] = 0, [RED] = 0 } }
+    towerKills = { [BLUE] = 0, [RED] = 0 }
     playerHero = spawnHero(name, BLUE)
     local pick = AI_CHAMP
     if pick == name then pick = (name == "Ashe") and "Garen" or "Ashe" end
@@ -3088,7 +3109,20 @@ function on_update(e, dt)
         local lag = h.hpLag or h.hp
         if h.hp >= lag then h.hpLag = h.hp
         else h.hpLag = math.max(h.hp, lag - (h.maxHp or 600) * 0.45 * dt) end
-        if not h.dead then runPassive(h, "on_tick", dt) end
+        if not h.dead then
+            -- 泉水回复：站在己方出生台附近快速恢复生命/法力（LoL 泉水机制）
+            if netRole() ~= "client" then
+                local sp = MAP.spawn[h.team]
+                if dist(h.x, h.z, sp.x, sp.z) < 5.0 and (h.hp < h.maxHp or h.mana < h.maxMana) then
+                    h.hp = math.min(h.maxHp, h.hp + h.maxHp * 0.16 * dt)
+                    if (h.maxMana or 0) > 0 then
+                        h.mana = math.min(h.maxMana, h.mana + h.maxMana * 0.16 * dt)
+                    end
+                    if h.ent ~= nil then SetHealth(h.ent, h.hp) end
+                end
+            end
+            runPassive(h, "on_tick", dt)
+        end
     end
     updatePlayer(dt)
     updateEconomy(dt)
@@ -4263,6 +4297,10 @@ function drawScoreboard()
             parts[#parts + 1] = string.format("%s  蓝%d : %d红  %s",
                 (obj.key == "dragon") and "巨龙" or "男爵",
                 kills[BLUE] or 0, kills[RED] or 0, st)
+        end
+        if towerKills ~= nil then
+            table.insert(parts, 1, string.format("防御塔  蓝%d : %d红",
+                towerKills[BLUE] or 0, towerKills[RED] or 0))
         end
         if #parts > 0 then
             DrawLine(px + 20, py + ph - 46, px + pw - 20, py + ph - 46, 1,
