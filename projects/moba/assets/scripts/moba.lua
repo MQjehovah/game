@@ -417,7 +417,19 @@ end
 -- 调用方只用 .x/.z。
 local function groundPick(sx, sy)
     if type(PickGround) ~= "function" then return nil end
-    return PickGround(sx, sy)
+    local p = PickGround(sx, sy)
+    if p == nil then return nil end
+    -- Iterate the pick plane against the baked terrain height so click/skill
+    -- aim lands on the visible ground surface instead of the y=0 plane.
+    local gy = groundY(p.x, p.z)
+    for _ = 1, 3 do
+        local q = PickGround(sx, sy, gy)
+        if q == nil then break end
+        p = q
+        gy = groundY(p.x, p.z)
+    end
+    p.y = gy
+    return p
 end
 
 -- ==========================================================================
@@ -582,7 +594,7 @@ local function inOwnBase(u)
 end
 
 local function floatAt(u, text, crit, cr, cg, cb)
-    SpawnFloatText({ x = u.x, y = u.h + 0.4, z = u.z }, text, crit or false, 0.85,
+    SpawnFloatText({ x = u.x, y = groundY(u.x, u.z) + u.h + 0.4, z = u.z }, text, crit or false, 0.85,
         cr or 1.0, cg or 1.0, cb or 1.0)
 end
 
@@ -614,12 +626,12 @@ end
 
 -- 地面环形/圆形贴花（引擎 SceneDecal，透视正确、GPU 绘制）：返回实体句柄。
 local function spawnGroundDecal(tex, x, z, radius, r, g, b, alpha)
-    return SpawnDecal(tex, x, 0.05, z, radius * 2, alpha, r, g, b, true)
+    return SpawnDecal(tex, x, groundY(x, z) + 0.05, z, radius * 2, alpha, r, g, b, true)
 end
 
 -- 可旋转/拉伸的地面贴花（1x1 平面 + 变换缩放/绕 Y 旋转）：技能朝向矩形/扇形。
 local function spawnGroundQuad(tex, x, z, w, h, yaw, r, g, b, alpha)
-    local ent = SpawnDecal(tex, x, 0.05, z, 1.0, alpha, r, g, b, true)
+    local ent = SpawnDecal(tex, x, groundY(x, z) + 0.05, z, 1.0, alpha, r, g, b, true)
     if ent ~= nil then
         SetScale(ent, w, 1, h)
         SetRotationY(ent, yaw or 0)
@@ -645,12 +657,13 @@ local function addPing(x, z, team)
         local old = table.remove(pings, 1)
         if old ~= nil and old.ent ~= nil then Despawn(old.ent) end
     end
-    EmitParticles({ pos = { x = x, y = 0.1, z = z }, count = 36,
+    local gy = groundY(x, z)
+    EmitParticles({ pos = { x = x, y = gy + 0.1, z = z }, count = 36,
         vel = { x = 0, y = 1, z = 0 }, speedMin = 4, speedMax = 8,
         lifeMin = 0.4, lifeMax = 0.7, sizeStart = 0.8, sizeEnd = 0.05,
         color = { r = 1, g = 0.85, b = 0.25, a = 1 },
         colorEnd = { r = 1, g = 0.3, b = 0, a = 0 }, gravity = 1.2, additive = true })
-    SpawnFloatText({ x = x, y = 2.0, z = z }, "!", true, 1.2)
+    SpawnFloatText({ x = x, y = gy + 2.0, z = z }, "!", true, 1.2)
 end
 
 -- 处理服务器广播的他人信号（发送方本地已预测，按 from 去重）。
@@ -716,7 +729,8 @@ local function grantXp(u, amount)
         SetHealth(u.ent, math.min(u.hp, u.maxHp))
         floatAt(u, "升级!", true)
         sfx("levelup", 0.3)
-        EmitParticles({ pos = { x = u.x, y = 1, z = u.z }, count = 20, vel = { x = 0, y = 1, z = 0 },
+        local gy = groundY(u.x, u.z)
+        EmitParticles({ pos = { x = u.x, y = gy + 1, z = u.z }, count = 20, vel = { x = 0, y = 1, z = 0 },
             speedMin = 0.5, speedMax = 2, lifeMin = 0.4, lifeMax = 0.8, sizeStart = 0.6, sizeEnd = 0.05,
             color = { r = 1, g = 0.85, b = 0.3, a = 0.9 },
             colorEnd = { r = 1, g = 1, b = 0, a = 0 }, additive = true })
@@ -1039,7 +1053,7 @@ local function damage(target, amount, source, kind)
         floatAt(target, tostring(math.floor(amount + 0.5)), amount >= 90, cr, cg, cb)
         if amount >= 40 then sfx("hit", 0.1) end
         if amount >= 25 then
-            EmitParticles({ pos = { x = target.x, y = target.h * 0.6, z = target.z }, count = 5,
+            EmitParticles({ pos = { x = target.x, y = groundY(target.x, target.z) + target.h * 0.6, z = target.z }, count = 5,
                 vel = { x = 0, y = 1, z = 0 }, speedMin = 1, speedMax = 3, lifeMin = 0.15, lifeMax = 0.3,
                 sizeStart = 0.3, sizeEnd = 0.02, color = { r = 1, g = 0.9, b = 0.5, a = 0.8 },
                 colorEnd = { r = 1, g = 0.3, b = 0.1, a = 0 }, additive = true })
@@ -1203,7 +1217,7 @@ end
 
 -- 技能特效小工具：让不同技能有不同形状，而不是清一色的同一团粒子。
 local function fxBurst(cx, cy, cz, count, sMin, sMax, lMin, lMax, sz0, sz1, col, colEnd, vy, grav)
-    EmitParticles({ pos = { x = cx, y = cy, z = cz }, count = count,
+    EmitParticles({ pos = { x = cx, y = groundY(cx, cz) + (cy or 0), z = cz }, count = count,
         vel = { x = 0, y = vy or 1, z = 0 }, speedMin = sMin, speedMax = sMax,
         lifeMin = lMin, lifeMax = lMax, sizeStart = sz0, sizeEnd = sz1,
         color = col, colorEnd = colEnd, gravity = grav, additive = true })
@@ -1211,9 +1225,10 @@ end
 
 -- 沿世界圆喷一圈（地面预警/光环），dir=false 时粒子只向上飘。
 local function fxRing(cx, cz, r, count, col, colEnd, y, sMin, sMax, lMin, lMax, sz0, sz1, vy)
+    local baseY = groundY(cx, cz) + (y or 0.1)
     for k = 0, count - 1 do
         local a = k / count * math.pi * 2
-        EmitParticles({ pos = { x = cx + math.cos(a) * r, y = y or 0.1, z = cz + math.sin(a) * r },
+        EmitParticles({ pos = { x = cx + math.cos(a) * r, y = baseY, z = cz + math.sin(a) * r },
             count = 1, vel = { x = 0, y = vy or 1, z = 0 }, speedMin = sMin, speedMax = sMax,
             lifeMin = lMin, lifeMax = lMax, sizeStart = sz0, sizeEnd = sz1,
             color = col, colorEnd = colEnd, additive = true })
@@ -1223,10 +1238,11 @@ end
 -- 沿朝向的扇形挥砍（近战弧线），沿弧线布点形成月牙。
 local function fxSlash(h, range, arc, col)
     local fy = h.yaw or 0
+    local baseY = groundY(h.x, h.z) + 0.95
     for k = 0, 16 do
         local a = -arc * 0.5 + arc * k / 16
         local ax, az = math.sin(fy + a), math.cos(fy + a)
-        EmitParticles({ pos = { x = h.x + ax * range * 0.65, y = 0.95, z = h.z + az * range * 0.65 },
+        EmitParticles({ pos = { x = h.x + ax * range * 0.65, y = baseY, z = h.z + az * range * 0.65 },
             count = 2, vel = { x = ax, y = 0.35, z = az }, speedMin = 3.5, speedMax = 8,
             lifeMin = 0.12, lifeMax = 0.26, sizeStart = 0.5, sizeEnd = 0.02,
             color = { r = 1, g = 1, b = 1, a = 0.85 },
@@ -1381,14 +1397,15 @@ local function spawnProjectile(owner, x, z, dirx, dirz, opts)
         target = opts.target, dmgKind = opts.dmgKind or "magic",
     }
     -- 枪口/施法闪光（队伍色），让每次出手都有起手反馈
-    EmitParticles({ pos = { x = x + dirx * 0.5, y = 1.1, z = z + dirz * 0.5 }, count = 6,
+    local shotY = groundY(x, z) + 1.1
+    EmitParticles({ pos = { x = x + dirx * 0.5, y = shotY, z = z + dirz * 0.5 }, count = 6,
         vel = { x = dirx, y = 0.2, z = dirz }, speedMin = 2, speedMax = 5,
         lifeMin = 0.07, lifeMax = 0.14, sizeStart = 0.5, sizeEnd = 0.05,
         color = { r = col[1], g = col[2], b = col[3], a = 0.9 },
         colorEnd = { r = 1, g = 1, b = 1, a = 0 }, additive = true })
     -- 引擎侧火球（自发光球体 + 拖尾 + 命中爆裂），damage=0 仅作视觉；伤害由上面的 Lua 投射物结算
     if owner.ent ~= nil then
-        SpawnProjectile({ x = x, y = 1.1, z = z }, { x = dirx, y = 0, z = dirz },
+        SpawnProjectile({ x = x, y = shotY, z = z }, { x = dirx, y = 0, z = dirz },
             opts.speed or 16, 0, opts.life or 2.0, owner.ent, opts.range or 12, 0.8,
             nil, { r = col[1], g = col[2], b = col[3], a = 1 })
     end
@@ -1403,13 +1420,14 @@ local function aoeDamage(source, cx, cz, radius, dmg, status, dur, mag, stun, ki
             if stun and stun > 0 then applyStatusLua(o, "stun", stun, 0, source) end
         end
     end
-    EmitParticles({ pos = { x = cx, y = 0.5, z = cz }, count = 40, vel = { x = 0, y = 1, z = 0 },
+    local aoeY = groundY(cx, cz)
+    EmitParticles({ pos = { x = cx, y = aoeY + 0.5, z = cz }, count = 40, vel = { x = 0, y = 1, z = 0 },
         speedMin = 2, speedMax = 6, lifeMin = 0.3, lifeMax = 0.7,
         sizeStart = 1.0, sizeEnd = 0.05,
         color = { r = TEAM_COLOR[source.team][1], g = TEAM_COLOR[source.team][2], b = TEAM_COLOR[source.team][3], a = 0.9 },
         colorEnd = { r = 1, g = 1, b = 1, a = 0 }, gravity = 2.0, additive = true })
     -- 冲击波：贴地扩散的亮环
-    EmitParticles({ pos = { x = cx, y = 0.15, z = cz }, count = 30, vel = { x = 0, y = 0.2, z = 0 },
+    EmitParticles({ pos = { x = cx, y = aoeY + 0.15, z = cz }, count = 30, vel = { x = 0, y = 0.2, z = 0 },
         speedMin = radius * 2.2, speedMax = radius * 3.0, lifeMin = 0.25, lifeMax = 0.4,
         sizeStart = 0.55, sizeEnd = 0.02,
         color = { r = 1, g = 0.9, b = 0.55, a = 1.0 },
@@ -1583,7 +1601,7 @@ local function castAbility(h, idx, aimX, aimZ)
             { r = 1, g = 0.85, b = 0.3, a = 1 }, { r = 1, g = 0.2, b = 0.1, a = 0 }, 0.5)
         fxRing(tgt.x, tgt.z, 1.0, 24, { r = 1, g = 0.9, b = 0.5, a = 0.9 },
             { r = 1, g = 0.3, b = 0, a = 0 }, 0.15, 4, 9, 0.25, 0.5, 0.7, 0.05, 0.5)
-        SpawnFloatText({ x = tgt.x, y = tgt.h + 0.6, z = tgt.z }, "处决!", true, 1.0, 1, 0.6, 0.2)
+        SpawnFloatText({ x = tgt.x, y = groundY(tgt.x, tgt.z) + tgt.h + 0.6, z = tgt.z }, "处决!", true, 1.0, 1, 0.6, 0.2)
     end
 end
 
@@ -1767,7 +1785,7 @@ local function updateHeroControl(h, dt)
         if h.recallFxT <= 0 then
             h.recallFxT = 0.09
             local a = elapsed * 5.0
-            EmitParticles({ pos = { x = h.x + math.cos(a) * 1.2, y = 0.15, z = h.z + math.sin(a) * 1.2 },
+            EmitParticles({ pos = { x = h.x + math.cos(a) * 1.2, y = groundY(h.x, h.z) + 0.15, z = h.z + math.sin(a) * 1.2 },
                 count = 2, vel = { x = 0, y = 1, z = 0 }, speedMin = 0.4, speedMax = 1.2,
                 lifeMin = 0.5, lifeMax = 0.85, sizeStart = 0.22, sizeEnd = 0.02,
                 color = { r = 0.50, g = 0.76, b = 1.0, a = 0.85 },
@@ -2109,7 +2127,7 @@ local function clientSendCommands(h)
         for i = 1, #units do
             local o = units[i]
             if not o.dead and o.team ~= h.team then
-                local s = WorldToScreen(o.x, o.h * 0.5, o.z)
+                local s = WorldToScreen(o.x, groundY(o.x, o.z) + o.h * 0.5, o.z)
                 if s ~= nil then
                     local d = dist(s.x, s.y, m.x, m.y)
                     if d < bd then bd = d; best = o end
@@ -2244,7 +2262,7 @@ local function updatePlayer(dt)
         for i = 1, #units do
             local o = units[i]
             if not o.dead and o.team ~= h.team then
-                local s = WorldToScreen(o.x, o.h * 0.5, o.z)
+                local s = WorldToScreen(o.x, groundY(o.x, o.z) + o.h * 0.5, o.z)
                 if s ~= nil then
                     local d = dist(s.x, s.y, m.x, m.y)
                     if d < bd then bd = d; best = o end
@@ -2389,10 +2407,11 @@ local function updateProjectiles(dt)
         p.traveled = p.traveled + step
         p.life = p.life - dt
         p.trail = p.trail + dt
-        if p.trailId and p.trailId > 0 then TrailPoint(p.trailId, { x = p.x, y = 1.0, z = p.z }) end
+        local projY = groundY(p.x, p.z) + 1.0
+        if p.trailId and p.trailId > 0 then TrailPoint(p.trailId, { x = p.x, y = projY, z = p.z }) end
         if p.showTrail and p.trail >= 0.055 then
             p.trail = 0
-            EmitParticles({ pos = { x = p.x, y = 1.0, z = p.z }, count = 1, vel = { x = 0, y = 0.25, z = 0 },
+            EmitParticles({ pos = { x = p.x, y = projY, z = p.z }, count = 1, vel = { x = 0, y = 0.25, z = 0 },
                 speedMin = 0.05, speedMax = 0.2, lifeMin = 0.05, lifeMax = 0.09,
                 sizeStart = 0.32, sizeEnd = 0.05,
                 color = { r = p.color[1], g = p.color[2], b = p.color[3], a = 0.9 },
@@ -2411,7 +2430,7 @@ local function updateProjectiles(dt)
         end
         if hit and not p.pierce then
             -- 命中爆点（技能/普攻都可见）
-            EmitParticles({ pos = { x = p.x, y = 1.0, z = p.z }, count = 12, vel = { x = 0, y = 1, z = 0 },
+            EmitParticles({ pos = { x = p.x, y = groundY(p.x, p.z) + 1.0, z = p.z }, count = 12, vel = { x = 0, y = 1, z = 0 },
                 speedMin = 2, speedMax = 5.5, lifeMin = 0.12, lifeMax = 0.28,
                 sizeStart = 0.55, sizeEnd = 0.04,
                 color = { r = p.color[1], g = p.color[2], b = p.color[3], a = 1 },
@@ -2525,11 +2544,16 @@ local function separateUnits(dt)
     for i = 1, n do
         local u = units[i]
         if not u.dead and u.ent ~= nil then
-            local px, py, pz, yaw = u.x, 0, u.z, u.yaw or 0
+            local px, pz = u.x, u.z
+            local bob = 0
+            local yaw = u.yaw or 0
             if u.kind == "minion" then
-                px, py, pz, yaw = minionWalk(u, dt)
+                local mbob
+                px, mbob, pz, yaw = minionWalk(u, dt)
+                bob = mbob or 0
             end
-            SetPosition(u.ent, { x = px, y = py, z = pz })
+            -- 按烘焙地面高度贴地（此前这里把 y 硬编码为 0，导致所有单位/防御塔悬空）
+            SetPosition(u.ent, { x = px, y = groundY(px, pz) + bob, z = pz })
             SetRotationY(u.ent, yaw)
         end
     end
@@ -4666,13 +4690,17 @@ local function groundRing(cx, cz, r, cr, cg, cb, ca, filled, seg)
     if r == nil or r <= 0 then return end
     if type(DrawGroundRing) ~= "function" then return end
     seg = seg or 40
-    if filled then DrawGroundDisc(cx, cz, r, cr, cg, cb, ca, seg) end
-    DrawGroundRing(cx, cz, r, 2.0, cr, cg, cb, ca, seg)
+    local gy = groundY(cx, cz) + 0.05
+    if filled and type(DrawGroundDisc) == "function" then
+        DrawGroundDisc(cx, cz, r, cr, cg, cb, ca, seg, gy)
+    end
+    DrawGroundRing(cx, cz, r, 2.0, cr, cg, cb, ca, seg, gy)
 end
 
 local function groundLine(x0, z0, x1, z1, cr, cg, cb, ca, width)
     if type(DrawGroundLine) ~= "function" then return end
-    DrawGroundLine(x0, z0, x1, z1, width or 2.0, cr, cg, cb, ca, 16)
+    local gy = (groundY(x0, z0) + groundY(x1, z1)) * 0.5 + 0.05
+    DrawGroundLine(x0, z0, x1, z1, width or 2.0, cr, cg, cb, ca, 16, gy)
 end
 
 -- 待落地 AoE 的地面预警：脉冲圆环 + 内圈，比一次性粒子更易读。
@@ -4690,7 +4718,7 @@ end
 local function drawSkillOverlay()
     local h = playerHero
     if h == nil or h.dead then return end
-    local heroS = WorldToScreen(h.x, 0.0, h.z)
+    local heroS = WorldToScreen(h.x, groundY(h.x, h.z), h.z)
     if heroS == nil then return end
 
     -- A：攻击范围（世界空间地面圈）；攻击移动时高亮目标点。

@@ -725,6 +725,9 @@ core::Status GameRuntime::Start(const std::string& sceneJson, GameRuntimeConfig 
     scriptCtx_.groundPick = [this](const math::Vec2& d, math::Vec3& out) {
         return hud_.GroundPick(d, out);
     };
+    scriptCtx_.groundPickPlane = [this](const math::Vec2& d, math::Vec3& out, float planeY) {
+        return hud_.GroundPickPlane(d, out, planeY);
+    };
     scriptCtx_.fogSetup = [this](int cols, int rows, float cell, float minX, float minZ,
                                  float seenAlpha, float unseenAlpha, float r, float g, float b) {
         fog_.Setup(cols, rows, cell, minX, minZ, seenAlpha, unseenAlpha, {r, g, b});

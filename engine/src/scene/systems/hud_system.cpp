@@ -97,11 +97,16 @@ float HudSystem::DesignHeight() const {
 }
 
 bool HudSystem::GroundPick(const math::Vec2& screen, math::Vec3& out) const {
+    return GroundPickPlane(screen, out, 0.0f);
+}
+
+bool HudSystem::GroundPickPlane(const math::Vec2& screen, math::Vec3& out,
+                                float planeY) const {
     if (!lastViewProjValid_ || !lastCamValid_) return false;
     if (lastCam_.ortho) {
         float wx = 0.0f, wy = 0.0f;
         if (!ScreenToWorld(screen, wx, wy)) return false;
-        out = {wx, wy, 0.0f};
+        out = {wx, wy, planeY};
         return true;
     }
     // Screen pixel -> normalized device coords (top-left origin, y down).
@@ -129,9 +134,9 @@ bool HudSystem::GroundPick(const math::Vec2& screen, math::Vec3& out) const {
     if (dl < 1e-5f) return false;
     dir = dir * (1.0f / dl);
     if (std::fabs(dir.y) < 1e-6f) return false;   // parallel to the ground
-    const float t = -lastCam_.position.y / dir.y; // intersect the y = 0 plane
+    const float t = (planeY - lastCam_.position.y) / dir.y; // intersect y = planeY
     if (t <= 0.0f) return false;                  // ground is behind the camera
-    out = {lastCam_.position.x + dir.x * t, 0.0f, lastCam_.position.z + dir.z * t};
+    out = {lastCam_.position.x + dir.x * t, planeY, lastCam_.position.z + dir.z * t};
     return true;
 }
 

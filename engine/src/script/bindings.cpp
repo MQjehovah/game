@@ -1228,7 +1228,14 @@ Value NativePickGround(IScriptHost& host, void* user) {
         }
     }
     math::Vec3 w{};
-    if (!ctx->groundPick(d, w)) return Value::Nil();
+    const Value& a2 = host.GetArg(2);
+    if (a2.type == Value::Type::Number && ctx->groundPickPlane) {
+        if (!ctx->groundPickPlane(d, w, static_cast<float>(a2.number))) return Value::Nil();
+    } else if (ctx->groundPick) {
+        if (!ctx->groundPick(d, w)) return Value::Nil();
+    } else {
+        return Value::Nil();
+    }
     Value t = Value::Tbl();
     t.table->fields.emplace_back("x", Value::Num(w.x));
     t.table->fields.emplace_back("y", Value::Num(w.y));
@@ -1238,9 +1245,10 @@ Value NativePickGround(IScriptHost& host, void* user) {
 
 // Projects a ground point (y slightly above 0 to sit on the floor) into design
 // space. Shared by the ground-drawing bindings below.
-bool ProjectGroundPoint(ScriptContext* ctx, float x, float z, float& sx, float& sy) {
+bool ProjectGroundPoint(ScriptContext* ctx, float x, float z, float& sx, float& sy,
+                        float y = 0.05f) {
     if (!ctx->worldToScreen) return false;
-    return ctx->worldToScreen(math::Vec3{x, 0.05f, z}, sx, sy);
+    return ctx->worldToScreen(math::Vec3{x, y, z}, sx, sy);
 }
 
 // DrawGroundDisc(cx, cz, radius, r,g,b,a [, segments=32]): filled, perspective-
@@ -1258,15 +1266,16 @@ Value NativeDrawGroundDisc(IScriptHost& host, void* user) {
     int seg = static_cast<int>(num(7, 32.0f));
     if (seg < 3) seg = 3;
     if (seg > 128) seg = 128;
+    const float planeY = num(8, 0.05f);
     float cxs = 0.0f, cys = 0.0f;
-    if (!ProjectGroundPoint(ctx, cx, cz, cxs, cys)) return Value::Nil();
+    if (!ProjectGroundPoint(ctx, cx, cz, cxs, cys, planeY)) return Value::Nil();
     float px = 0.0f, py = 0.0f;
-    bool havePrev = ProjectGroundPoint(ctx, cx + radius, cz, px, py);
+    bool havePrev = ProjectGroundPoint(ctx, cx + radius, cz, px, py, planeY);
     for (int k = 1; k <= seg; ++k) {
         const float ang = static_cast<float>(k) / seg * 6.28318530718f;
         float qx = 0.0f, qy = 0.0f;
         const bool ok = ProjectGroundPoint(ctx, cx + std::cos(ang) * radius,
-                                           cz + std::sin(ang) * radius, qx, qy);
+                                           cz + std::sin(ang) * radius, qx, qy, planeY);
         if (havePrev && ok) {
             Draw2DCmd c;
             c.kind = Draw2DCmd::Kind::Triangle;
@@ -1298,13 +1307,14 @@ Value NativeDrawGroundRing(IScriptHost& host, void* user) {
     int seg = static_cast<int>(num(8, 48.0f));
     if (seg < 3) seg = 3;
     if (seg > 160) seg = 160;
+    const float planeY = num(9, 0.05f);
     float px = 0.0f, py = 0.0f;
-    bool havePrev = ProjectGroundPoint(ctx, cx + radius, cz, px, py);
+    bool havePrev = ProjectGroundPoint(ctx, cx + radius, cz, px, py, planeY);
     for (int k = 1; k <= seg; ++k) {
         const float ang = static_cast<float>(k) / seg * 6.28318530718f;
         float qx = 0.0f, qy = 0.0f;
         const bool ok = ProjectGroundPoint(ctx, cx + std::cos(ang) * radius,
-                                           cz + std::sin(ang) * radius, qx, qy);
+                                           cz + std::sin(ang) * radius, qx, qy, planeY);
         if (havePrev && ok) {
             Draw2DCmd c;
             c.kind = Draw2DCmd::Kind::Line;
@@ -1336,12 +1346,14 @@ Value NativeDrawGroundLine(IScriptHost& host, void* user) {
     int seg = static_cast<int>(num(9, 16.0f));
     if (seg < 1) seg = 1;
     if (seg > 64) seg = 64;
+    const float planeY = num(10, 0.05f);
     float px = 0.0f, py = 0.0f;
-    bool havePrev = ProjectGroundPoint(ctx, x0, z0, px, py);
+    bool havePrev = ProjectGroundPoint(ctx, x0, z0, px, py, planeY);
     for (int k = 1; k <= seg; ++k) {
         const float t = static_cast<float>(k) / seg;
         float qx = 0.0f, qy = 0.0f;
-        const bool ok = ProjectGroundPoint(ctx, x0 + (x1 - x0) * t, z0 + (z1 - z0) * t, qx, qy);
+        const bool ok = ProjectGroundPoint(ctx, x0 + (x1 - x0) * t, z0 + (z1 - z0) * t,
+                                           qx, qy, planeY);
         if (havePrev && ok) {
             Draw2DCmd c;
             c.kind = Draw2DCmd::Kind::Line;

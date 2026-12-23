@@ -35,6 +35,9 @@ public:
     // false before the first render, when no camera was captured, or when the
     // ground plane is behind/parallel to the ray.
     bool GroundPick(const math::Vec2& screen, math::Vec3& out) const;
+    // Same as GroundPick but intersects the horizontal plane y = planeY.
+    // Scripts on height-mapped terrain iterate this to settle on the surface.
+    bool GroundPickPlane(const math::Vec2& screen, math::Vec3& out, float planeY) const;
     float DesignWidth() const;
     float DesignHeight() const;
     // 每帧由 Draw 更新：把 world 投影成屏幕锚点（供脚本 ScreenAnchors() 读）。

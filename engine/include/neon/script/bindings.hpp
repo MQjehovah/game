@@ -337,6 +337,9 @@ struct ScriptContext {
     // perspective camera; out.y = 0 for an ortho camera). Used by RTS/MOBA
     // scripts for click-to-move and skill aiming. Null -> PickGround is nil.
     std::function<bool(const math::Vec2&, math::Vec3&)> groundPick;
+    // Optional plane-height variant: design point -> world point on y = planeY.
+    // Null -> PickGround(x, y, planeY) falls back to groundPick (y = 0).
+    std::function<bool(const math::Vec2&, math::Vec3&, float)> groundPickPlane;
     // Live UI viewport size in design units (constant-height mapping:
     // height 720, width follows the viewport aspect).
     std::function<math::Vec2()> uiViewportSize;

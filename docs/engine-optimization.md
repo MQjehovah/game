@@ -125,6 +125,23 @@ build-msvc\Release\neon_editor.exe --project projects\fps --play --bench --frame
   table（`entityArg`），去掉每脚本每帧一次的 vector + Lua table 堆分配。
 - `post.composite` / `post.graph` 阶段计时进入 `--bench` 的 `BENCH-PROFILE`。
 
+### 2.3o 修复：MOBA 人物/防御塔/地面指示器悬空（engine + projects/moba）
+
+- 根因：`separateUnits()` 每帧统一调用 `SetPosition(u.ent, { x=px, y=0, z=pz })`，把
+  `spawnHero/spawnStructure/spawnMinion/spawnNeutral` 以及移动逻辑里用 `groundY(x,z)` 烘焙出的
+  真实地面高度全部覆盖回 `y=0`；而地图可行走面在 `y≈-1.3~-1.7`，所以所有单位、防御塔和小兵
+  实际都被渲染在 `y=0`，整体悬空约 1.3m（小兵还叠了 bob 偏移）。
+- 修复：`separateUnits` 改为 `groundY(px,pz) + bob`，单位/防御塔/小兵/野怪重新贴合烘焙地面。
+- 同步修正所有依赖 `y=0/0.05` 平面假设的世界效果与交互：
+  - 引擎 `HudSystem::GroundPickPlane` + `PickGround(x,y[,planeY])`；MOBA `groundPick` 对烘焙高度
+    迭代求交（3 次），点击移动/技能瞄准在真实地形表面落点，不再偏向镜头一侧。
+  - `DrawGroundDisc/Ring/Line` 新增可选尾参 `y`（默认 0.05 保持兼容）；MOBA `groundRing/groundLine`
+    传入 `groundY()+0.05`，攻击范围/技能预警/回城法阵贴地。
+  - 地面贴花 `spawnGroundDecal/Quad`、粒子 `fxRing/fxBurst/fxSlash`、投射物/拖尾/命中火花、
+    AOE 爆发、升级/回城/信号粒子、`SpawnFloatText`、目标拾取 `WorldToScreen` 均叠加 `groundY`。
+- 验证：MSVC Release 构建通过；单测 884/884；编辑器 smoke 0 FAIL；RV selftest 436 项 0 FAIL；
+  standalone MOBA 820 tick 自动对局 0 脚本错误，出生点人物/防御塔与地面阴影贴合。
+
 ### 2.3n 修复：MOBA 地图与防御塔/基地位置错位（projects/moba）
 
 - 根因：`5141b42c` 调整光照时误将 `moba.json` 中 `SummonersRift` 的 Y 轴 -45° 旋转变换清成单位四元数，
