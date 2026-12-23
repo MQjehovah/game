@@ -119,7 +119,10 @@ local kills = { [BLUE] = 0, [RED] = 0 }
 local killFeed = {} -- 击杀播报 {killer, victim, color, t}
 local announcement = nil -- 中央大播报 {title, sub, kind, t, life}
 local firstBlood = false
-local shopFilter = "all"
+local shopFilter = "rec"
+-- 目标（小龙/大龙）击杀统计与商店悬停物品（全局以避免耗尽主块 local 上限）
+objectiveKills = { dragon = { [BLUE] = 0, [RED] = 0 }, baron = { [BLUE] = 0, [RED] = 0 } }
+shopHoverId = nil
 local elapsed = 0
 local netStateTimer = 0
 local netHudTimer = 0
@@ -232,8 +235,11 @@ function selectLayout(vw, vh)
                       h = math.min(vh - gridY - 24, totalH + 90) }
     local confirm = { x = preview.x + preview.w * 0.5 - 110,
                       y = preview.y + preview.h - 58, w = 220, h = 42 }
+    local enemy = { x = gridX, y = gridY + totalH + 46, w = totalW, h = 88 }
+    local rand = { x = enemy.x + enemy.w - 132, y = enemy.y + 27, w = 120, h = 34 }
     return { n = n, cols = cols, cell = cell, gap = gap, ox = gridX, oy = gridY,
-             totalW = totalW, totalH = totalH, preview = preview, confirm = confirm }
+             totalW = totalW, totalH = totalH, preview = preview, confirm = confirm,
+             enemy = enemy, rand = rand }
 end
 
 -- 装备商店布局（updateShop / drawShop 共用）
@@ -242,12 +248,12 @@ function shopLayout(vw, vh)
     local px = math.floor((vw - pw) * 0.5)
     local py = math.floor((vh - ph) * 0.5)
     local tabs = {}
-    local tabDefs = { { id = "all", name = "全部" }, { id = "ad", name = "攻击" },
-                      { id = "ap", name = "法术" }, { id = "tank", name = "防御" },
-                      { id = "ms", name = "移动" } }
+    local tabDefs = { { id = "rec", name = "推荐" }, { id = "all", name = "全部" },
+                      { id = "ad", name = "攻击" }, { id = "ap", name = "法术" },
+                      { id = "tank", name = "防御" }, { id = "ms", name = "移动" } }
     for i, t in ipairs(tabDefs) do
-        tabs[i] = { id = t.id, name = t.name, x = px + 24 + (i - 1) * 88,
-                    y = py + 62, w = 80, h = 28 }
+        tabs[i] = { id = t.id, name = t.name, x = px + 24 + (i - 1) * 82,
+                    y = py + 62, w = 76, h = 28 }
     end
     local cols, cell, gap = 6, 72, 8
     local gridX = px + 24
@@ -260,17 +266,50 @@ function shopLayout(vw, vh)
         owned[i] = { x = detail.x + 14 + c * 44, y = detail.y + detail.h - 96 + r * 44,
                      w = 40, h = 40 }
     end
+    local buyBtn = { x = detail.x + detail.w - 86, y = detail.y + 52, w = 74, h = 30 }
     local close = { x = px + pw - 42, y = py + 12, w = 26, h = 26 }
     return { x = px, y = py, w = pw, h = ph, tabs = tabs, gridX = gridX, gridY = gridY,
-             cols = cols, cell = cell, gap = gap, detail = detail, owned = owned, close = close }
+             cols = cols, cell = cell, gap = gap, detail = detail, owned = owned,
+             buyBtn = buyBtn, close = close }
+end
+
+-- 按英雄定位给出推荐出装（商店“推荐”页签与快速购买按钮使用）。
+function recommendedItems(role)
+    local builds = {
+        ["射手"] = { "1055", "1001", "1043", "1037", "3153" },
+        ["法师"] = { "1056", "1001", "1027", "1052", "1058", "3135" },
+        ["战士"] = { "1055", "1054", "1001", "1036", "1037", "3153" },
+        ["刺客"] = { "1055", "1001", "1036", "1043", "1037", "3153" },
+        ["坦克"] = { "1054", "1001", "1028", "1029", "1031", "3110" },
+    }
+    local out = {}
+    for _, id in ipairs(builds[role or ""] or builds["战士"]) do
+        if ITEMS[id] ~= nil then out[#out + 1] = id end
+    end
+    return out
 end
 
 function shopItemsForFilter()
     local out = {}
+    if shopFilter == "rec" then
+        local role = nil
+        if playerHero ~= nil then
+            local st = ROSTER[playerHero.key]
+            role = st and st.role or nil
+        end
+        local seen = {}
+        for _, id in ipairs(recommendedItems(role)) do
+            if ITEMS[id] ~= nil and not seen[id] then
+                seen[id] = true
+                out[#out + 1] = id
+            end
+        end
+        if #out > 0 then return out end
+    end
     for _, id in ipairs(SHOP) do
         local it = ITEMS[id]
         if it ~= nil then
-            local keep = (shopFilter == "all")
+            local keep = (shopFilter == "all" or shopFilter == "rec")
             if not keep then
                 if shopFilter == "ad" then keep = (it.ad or 0) > 0 or (it.as or 0) > 0
                 elseif shopFilter == "ap" then keep = (it.ap or 0) > 0 or (it.mana or 0) > 0
@@ -769,6 +808,20 @@ local function updateShop(dt)
     local L = shopLayout(vw, vh)
     local left = InputMousePressed("left")
     local right = InputMousePressed("right")
+    local ids = shopItemsForFilter()
+    -- 悬停跟踪（详情面板与“购买”按钮共用）
+    local hoveredId, hoveredCell = nil, nil
+    for i, iid in ipairs(ids) do
+        local c = (i - 1) % L.cols
+        local r = math.floor((i - 1) / L.cols)
+        local x = L.gridX + c * (L.cell + L.gap)
+        local y = L.gridY + r * (L.cell + L.gap)
+        if pointInRect(m.x, m.y, { x = x, y = y, w = L.cell, h = L.cell }) then
+            hoveredId, hoveredCell = iid, i
+            break
+        end
+    end
+    shopHoverId = hoveredId
     if not left and not right then return end
     if left and pointInRect(m.x, m.y, L.close) then
         shopOpen = false
@@ -784,18 +837,14 @@ local function updateShop(dt)
             end
         end
     end
-    local ids = shopItemsForFilter()
-    for i, iid in ipairs(ids) do
-        local c = (i - 1) % L.cols
-        local r = math.floor((i - 1) / L.cols)
-        local x = L.gridX + c * (L.cell + L.gap)
-        local y = L.gridY + r * (L.cell + L.gap)
-        if pointInRect(m.x, m.y, { x = x, y = y, w = L.cell, h = L.cell }) then
-            if left then
-                buyItem(h, iid)
-            end
-            return
-        end
+    if left and pointInRect(m.x, m.y, L.buyBtn) then
+        local targetId = hoveredId or ((#ids > 0) and ids[1] or nil)
+        if targetId ~= nil then buyItem(h, targetId) end
+        return
+    end
+    if left and hoveredCell ~= nil then
+        buyItem(h, hoveredId)
+        return
     end
     if right then
         for i = 1, 6 do
@@ -923,9 +972,21 @@ local function killUnit(u, source)
             end
             if dur > 0 then source.buffTimers[u.campBuff] = dur end
         end
-        -- 大龙/小龙击杀播报
+        -- 大龙/小龙击杀播报 + 队伍目标统计
         if u.campKey == "dragon" or u.campKey == "baron" then
-            killFeed[#killFeed + 1] = { killer = (source ~= nil and source.name) or "?",
+            local kn = (source ~= nil and source.name) or "?"
+            local killerTeam = (source ~= nil and source.team ~= 0) and source.team or nil
+            if killerTeam ~= nil and objectiveKills[u.campKey] ~= nil then
+                objectiveKills[u.campKey][killerTeam] =
+                    (objectiveKills[u.campKey][killerTeam] or 0) + 1
+            end
+            local good = (playerHero ~= nil and killerTeam == playerHero.team)
+            local badge = (u.campKey == "dragon") and "巨龙已被击杀" or "纳什男爵已被击杀"
+            local teamLabel = killerTeam ~= nil and TEAM_NAME[killerTeam] or "中立"
+            announce(badge, teamLabel .. " · " .. kn,
+                     (u.campKey == "baron" and good) and "firstblood" or (good and "good" or "bad"),
+                     3.4)
+            killFeed[#killFeed + 1] = { killer = kn, verb = "击杀了",
                 victim = u.name, col = { 1.0, 0.85, 0.35 }, t = elapsed, notice = true }
             if #killFeed > 6 then table.remove(killFeed, 1) end
         end
@@ -1275,6 +1336,7 @@ local function castSummoner(h, idx, aimX, aimZ)
             { r = 1, g = 1, b = 1, a = 0 }, 0.18, 0.5, 3, 0.22, 0.4, 0.5, 0.05, 0.4)
         fxBurst(h.x, 0.8, h.z, 20, 1, 4, 0.2, 0.4, 0.5, 0.05,
             { r = 1, g = 0.95, b = 0.7, a = 0.9 }, { r = col[1], g = col[2], b = col[3], a = 0 }, 1.2)
+        if me then screenFlash(0.72, 0.82, 1.0, 0.10) end
         if me then floatAt(h, "闪现", false, 0.86, 0.93, 1.0) end
         sfx("cast", 0.1)
     elseif idx == 2 then
@@ -1287,6 +1349,7 @@ local function castSummoner(h, idx, aimX, aimZ)
             { r = 0.45, g = 1.0, b = 0.55, a = 0.9 }, { r = 0.8, g = 1, b = 1, a = 0 }, 2.0, -0.5)
         fxRing(h.x, h.z, 1.2, 20, { r = 0.45, g = 1.0, b = 0.55, a = 0.85 },
             { r = 0.7, g = 1.0, b = 0.8, a = 0 }, 0.2, 0.2, 0.5, 0.3, 0.5, 0.4, 0.05, 0.8)
+        if me then screenFlash(0.30, 0.88, 0.45, 0.10) end
         floatAt(h, "+" .. tostring(math.floor(h.hp - before)), false, 0.45, 1.0, 0.55)
         sfx("levelup", 0.15)
     end
@@ -1698,6 +1761,17 @@ local function updateHeroControl(h, dt)
     if (h.channel or 0) > 0 then
         h.channel = h.channel - dt
         setLoop(h, "recall", 0.2)
+        -- 回城引导粒子：螺旋上升的蓝色光点（LoL 式回城光柱的脚本版）
+        h.recallFxT = (h.recallFxT or 0) - dt
+        if h.recallFxT <= 0 then
+            h.recallFxT = 0.09
+            local a = elapsed * 5.0
+            EmitParticles({ pos = { x = h.x + math.cos(a) * 1.2, y = 0.15, z = h.z + math.sin(a) * 1.2 },
+                count = 2, vel = { x = 0, y = 1, z = 0 }, speedMin = 0.4, speedMax = 1.2,
+                lifeMin = 0.5, lifeMax = 0.85, sizeStart = 0.22, sizeEnd = 0.02,
+                color = { r = 0.50, g = 0.76, b = 1.0, a = 0.85 },
+                colorEnd = { r = 0.80, g = 0.92, b = 1.0, a = 0 }, gravity = -0.6, additive = true })
+        end
         if h.channel <= 0 then
             local b = MAP.spawn[h.team]
             h.x, h.z = b.x, b.z
@@ -1709,6 +1783,11 @@ local function updateHeroControl(h, dt)
             h.navPath = nil
             h.attackMove = nil
             h.channel = 0
+            h.recallFxT = 0
+            screenFlash(0.35, 0.58, 1.0, 0.18)
+            fxRing(h.x, h.z, 1.6, 18, { r = 0.55, g = 0.78, b = 1.0, a = 0.9 },
+                { r = 0.85, g = 0.95, b = 1.0, a = 0 }, 0.15, 0.6, 2.0, 0.35, 0.7, 0.5, 0.05, 1.6)
+            floatAt(h, "回城完成", false, 0.7, 0.88, 1.0)
         end
         return
     end
@@ -1991,12 +2070,26 @@ local function clientSendCommands(h)
     if ActionPressed("ping") then h.pingArmed = true; h.attackArmed = nil end
     local L = hudLayout(vw, vh)
     local hudClick = false
-    if inView and InputMousePressed("left") and not shopOpen then
-        if pointInRect(m.x, m.y, L.minimap) then
+    if inView and not shopOpen then
+        if InputMousePressed("left") and pointInRect(m.x, m.y, L.minimap) then
             local wx, wz = minimapToWorld(m.x, m.y, vw, vh)
-            camFollow = false; camFocusX, camFocusZ = wx, wz
+            if h.pingArmed then
+                addPing(wx, wz, h.team)
+                Rpc("moba_cmd", { type = "ping", x = wx, z = wz })
+                sfx("cast", 0.2)
+                h.pingArmed = nil
+            else
+                camFollow = false; camFocusX, camFocusZ = wx, wz
+            end
             hudClick = true
-        else
+        elseif InputMousePressed("right") and pointInRect(m.x, m.y, L.minimap) then
+            local wx, wz = minimapToWorld(m.x, m.y, vw, vh)
+            addPing(wx, wz, h.team)
+            Rpc("moba_cmd", { type = "ping", x = wx, z = wz })
+            sfx("cast", 0.2)
+            h.attackArmed = nil
+            hudClick = true
+        elseif InputMousePressed("left") then
             for i = 1, 4 do
                 if pointInRect(m.x, m.y, L.abilities[i].plus) then
                     Rpc("moba_cmd", { type = "levelup", ability = i })
@@ -2008,7 +2101,7 @@ local function clientSendCommands(h)
     end
     local left = InputMousePressed("left") and not shopOpen and not hudClick and
         not (inView and pointInHudUi(m.x, m.y, vw, vh))
-    local right = InputMousePressed("right") and not shopOpen and
+    local right = InputMousePressed("right") and not shopOpen and not hudClick and
         not (inView and pointInHudUi(m.x, m.y, vw, vh))
     if inView and (left or right) then
         local best, bd = nil, 44
@@ -2110,15 +2203,24 @@ local function updatePlayer(dt)
     if ActionPressed("ping") then h.pingArmed = true; h.attackArmed = nil end
 
     -- 商店打开时左键用于买装备，不再触发移动/攻击（避免点击穿透）。
-    -- HUD：点击小地图平移镜头；技能点可用时点击技能上方 + 升级；其余 HUD 点击不穿透。
+    -- HUD：左键小地图平移镜头；右键小地图发出信号；G+左键小地图同样发信号；
+    -- 技能点可用时点击技能上方 + 升级；其余 HUD 点击不穿透。
     local L = hudLayout(vw, vh)
     local hudClick = false
-    if inView and InputMousePressed("left") and not shopOpen then
-        if pointInRect(m.x, m.y, L.minimap) then
+    if inView and not shopOpen then
+        if InputMousePressed("left") and pointInRect(m.x, m.y, L.minimap) then
             local wx, wz = minimapToWorld(m.x, m.y, vw, vh)
-            camFollow = false; camFocusX, camFocusZ = wx, wz
+            if h.pingArmed then
+                addPing(wx, wz, h.team); sfx("cast", 0.2); h.pingArmed = nil
+            else
+                camFollow = false; camFocusX, camFocusZ = wx, wz
+            end
             hudClick = true
-        else
+        elseif InputMousePressed("right") and pointInRect(m.x, m.y, L.minimap) then
+            local wx, wz = minimapToWorld(m.x, m.y, vw, vh)
+            addPing(wx, wz, h.team); sfx("cast", 0.2); h.attackArmed = nil
+            hudClick = true
+        elseif InputMousePressed("left") then
             for i = 1, 4 do
                 if pointInRect(m.x, m.y, L.abilities[i].plus) then
                     if (h.skillPoints or 0) > 0 and spendPoint(h, i) then
@@ -2133,7 +2235,7 @@ local function updatePlayer(dt)
     end
     local left = InputMousePressed("left") and not shopOpen and not hudClick and
         not (inView and pointInHudUi(m.x, m.y, vw, vh))
-    local right = InputMousePressed("right") and not shopOpen and
+    local right = InputMousePressed("right") and not shopOpen and not hudClick and
         not (inView and pointInHudUi(m.x, m.y, vw, vh))
     if inView and (left or right) then
         -- 拾取点击处附近的敌人
@@ -2508,6 +2610,55 @@ local function updateJungle(dt)
     end
 end
 
+-- 目标（巨龙/男爵）状态：存活或刷新倒计时。供顶部计时条、小地图与记分板共用。
+function objectiveStatus()
+    local out = {}
+    for _, cfg in ipairs(JUNGLE) do
+        if cfg.key == "dragon" or cfg.key == "baron" then
+            local alive, hpFrac = false, 0
+            for i = 1, #units do
+                local u = units[i]
+                if u.kind == "neutral" and not u.dead and u.campKey == cfg.key then
+                    alive = true
+                    hpFrac = (u.hp or 0) / math.max(1, u.maxHp or 1)
+                    break
+                end
+            end
+            local t, maxT = 0, cfg.respawn or 120
+            if not alive then
+                for i = 1, #neutralRespawns do
+                    local r = neutralRespawns[i]
+                    if r.cfg ~= nil and r.cfg.key == cfg.key then
+                        t = math.max(0, r.t or 0)
+                        maxT = r.cfg.respawn or cfg.respawn or 120
+                        break
+                    end
+                end
+            end
+            out[#out + 1] = { key = cfg.key, name = cfg.name, alive = alive,
+                hpFrac = hpFrac, t = t, maxT = maxT, x = cfg.x, z = cfg.z }
+        end
+    end
+    return out
+end
+
+function objectiveTimeText(t)
+    t = math.max(0, math.floor((t or 0) + 0.5))
+    return string.format("%d:%02d", math.floor(t / 60), t % 60)
+end
+
+function towerThreatOnPlayer()
+    local h = playerHero
+    if h == nil or h.dead then return nil end
+    for i = 1, #units do
+        local u = units[i]
+        if u.kind == "tower" and not u.dead and u.team ~= h.team and u.towerTarget == h then
+            if (u.towerAggroT or 0) > 0 then return u end
+        end
+    end
+    return nil
+end
+
 local function updateCameraFollow(dt)
     local h = playerHero
     -- Y：锁定/解锁视角。锁定＝英雄居中；解锁＝可边缘平移。
@@ -2642,8 +2793,10 @@ function on_start(e)
     setupFog()
     announcement = nil
     firstBlood = false
-    shopFilter = "all"
+    shopFilter = "rec"
     shopOpen = false
+    shopHoverId = nil
+    objectiveKills = { dragon = { [BLUE] = 0, [RED] = 0 }, baron = { [BLUE] = 0, [RED] = 0 } }
     camEnt = FindNamedEntity("Main Camera")
     SELECT = {}
     for name, _ in pairs(ROSTER) do SELECT[#SELECT + 1] = name end
@@ -2678,6 +2831,9 @@ end
 function chooseChampion(name)
     announcement = nil
     firstBlood = false
+    shopFilter = "rec"
+    shopHoverId = nil
+    objectiveKills = { dragon = { [BLUE] = 0, [RED] = 0 }, baron = { [BLUE] = 0, [RED] = 0 } }
     playerHero = spawnHero(name, BLUE)
     local pick = AI_CHAMP
     if pick == name then pick = (name == "Ashe") and "Garen" or "Ashe" end
@@ -2750,8 +2906,26 @@ local function updateSelect(dt)
             end
         end
     end
+    if InputKey("R") == 1 and n > 1 then
+        local pick
+        for _ = 1, 8 do
+            pick = math.random(1, n)
+            if pick ~= selectIndex then break end
+        end
+        selectIndex = pick or selectIndex
+    end
     local confirm = false
-    if InputKey("Return") == 1 or InputKey("Enter") == 1 or ActionPressed("spell1") then
+    if m ~= nil and InputMousePressed("left") and pointInRect(m.x, m.y, L.rand) then
+        if n > 1 then
+            local pick = selectIndex
+            for _ = 1, 8 do
+                pick = math.random(1, n)
+                if pick ~= selectIndex then break end
+            end
+            selectIndex = pick
+        end
+        sfx("click", 0.05)
+    elseif InputKey("Return") == 1 or InputKey("Enter") == 1 or ActionPressed("spell1") then
         confirm = true
     elseif m ~= nil and InputMousePressed("left") and pointInRect(m.x, m.y, L.confirm) then
         confirm = true
@@ -3381,6 +3555,70 @@ function drawTargetFrame(vw, vh, L)
     textL(info, tx, r.y + 64, 10, 0.72, 0.74, 0.72, 1, false)
 end
 
+-- 顶部目标计时条：巨龙/男爵存活状态、刷新倒计时与双方击杀数。
+function drawObjectiveTracker(cx, topY)
+    local stats = objectiveStatus()
+    if #stats == 0 then return end
+    local pw, ph = 412, 28
+    local px, py = cx - pw * 0.5, topY
+    uiPanel(px, py, pw, ph, { radius = 8, accent = C_GOLD, alpha = 0.88, corners = false })
+    local half = pw * 0.5
+    for i = 1, math.min(2, #stats) do
+        local obj = stats[i]
+        local ox = px + (i - 1) * half
+        local accent = (obj.key == "dragon") and { 1.0, 0.58, 0.22 } or { 0.78, 0.48, 1.0 }
+        DrawCircle(ox + 17, py + ph * 0.5, 5, 1.6, accent[1], accent[2], accent[3], 1, obj.alive)
+        if obj.alive then
+            DrawCircle(ox + 17, py + ph * 0.5, 7 + math.sin(elapsed * 4) * 1.5, 1,
+                       accent[1], accent[2], accent[3], 0.45, false)
+        end
+        local short = (obj.key == "dragon") and "巨龙" or "男爵"
+        textL(short, ox + 27, py + ph * 0.5 + 0.5, 12,
+              accent[1] * 0.82 + 0.18, accent[2] * 0.82 + 0.18, accent[3] * 0.82 + 0.18, 1)
+        local status, scol
+        if obj.alive then
+            status = "已刷新"
+            scol = { 0.55, 0.95, 0.60 }
+        else
+            status = objectiveTimeText(obj.t)
+            scol = { 0.98, 0.84, 0.46 }
+        end
+        textC(status, ox + half - 98, py + ph * 0.5 + 0.5, 12, scol[1], scol[2], scol[3], 1)
+        local kills = objectiveKills[obj.key] or {}
+        local bK, rK = kills[BLUE] or 0, kills[RED] or 0
+        textC(string.format("蓝%d : %d红", bK, rK), ox + half - 36, py + ph * 0.5 + 0.5, 11,
+              0.90, 0.88, 0.80, 1, false)
+        if i == 1 then
+            DrawLine(px + half, py + 4, px + half, py + ph - 4, 1, C_GOLD[1], C_GOLD[2], C_GOLD[3], 0.25)
+        end
+    end
+end
+
+-- 防御塔仇恨警示：红色屏幕暗角 + 顶部警示条。
+function drawTowerWarning(vw, vh)
+    local h = playerHero
+    if h == nil or h.dead then return end
+    local tw = towerThreatOnPlayer()
+    if tw == nil then return end
+    local pulse = 0.5 + 0.5 * math.sin(elapsed * 11)
+    -- 屏幕边缘警示暗角
+    local ea = 0.22 + 0.14 * pulse
+    gradRect(0, 0, 96, vh, { 0.95, 0.10, 0.08, ea }, { 0.95, 0.10, 0.08, 0 }, true)
+    gradRect(vw - 96, 0, 96, vh, { 0.95, 0.10, 0.08, 0 }, { 0.95, 0.10, 0.08, ea }, true)
+    gradRect(0, vh - 72, vw, 72, { 0.95, 0.10, 0.08, 0 }, { 0.95, 0.10, 0.08, ea * 0.85 }, false)
+    gradRect(0, 0, vw, 46, { 0.95, 0.10, 0.08, ea * 0.75 }, { 0.95, 0.10, 0.08, 0 }, false)
+    local cx = vw * 0.5
+    local y = 84
+    local w, hh = 292, 30
+    rrect(cx - w * 0.5 + 2, y + 3, w, hh, 8, 0, 0, 0, 0.35)
+    rrect(cx - w * 0.5, y, w, hh, 8, 0.30, 0.04, 0.04, 0.90)
+    gradRect(cx - w * 0.5 + 4, y + 2, w - 8, hh * 0.5,
+             { 1.0, 0.35, 0.25, 0.20 }, { 1.0, 0.35, 0.25, 0 }, false)
+    rrectLine(cx - w * 0.5, y, w, hh, 8, 1.6, 1.0, 0.42 + 0.25 * pulse, 0.32, 0.95)
+    textC(string.format("防御塔正在攻击你！ %.1fs", math.max(0, tw.towerAggroT or 0)),
+          cx, y + hh * 0.5 + 0.5, 13, 1.0, 0.90, 0.84, 1)
+end
+
 function drawHud()
     local vp = GetViewportSize()
     local vw = (vp and vp.w) or VW
@@ -3389,6 +3627,8 @@ function drawHud()
     local L = hudLayout(vw, vh)
     local m = InputMousePos()
     local tip = nil
+
+    drawTowerWarning(vw, vh)
 
     -- 顶部比分与时间
     local s = L.score
@@ -3406,6 +3646,7 @@ function drawHud()
     DrawCircle(s.x + s.w - 32, scy, 9, 1.5, C_RED[1], C_RED[2], C_RED[3], 0.95, true)
     DrawLine(cx - 28, scy + 7, cx - 18, scy - 7, 2, C_GOLD[1], C_GOLD[2], C_GOLD[3], 0.85)
     DrawLine(cx + 28, scy + 7, cx + 18, scy - 7, 2, C_GOLD[1], C_GOLD[2], C_GOLD[3], 0.85)
+    drawObjectiveTracker(cx, s.y + s.h + 6)
 
     local h = playerHero
     if h == nil then return end
@@ -3787,6 +4028,22 @@ function drawMinimap(vw, vh)
             end
         end
     end
+    -- 巨龙 / 男爵：存活时脉冲光圈，阵亡后显示刷新倒计时
+    for _, obj in ipairs(objectiveStatus()) do
+        local px, py = mapX(obj.x, obj.z), mapY(obj.x, obj.z)
+        local accent = (obj.key == "dragon") and { 1.0, 0.58, 0.22 } or { 0.78, 0.48, 1.0 }
+        if obj.alive then
+            local pulse = 5.5 + 1.8 * math.sin(elapsed * 4)
+            DrawCircle(px, py, pulse, 1.2, accent[1], accent[2], accent[3], 0.70, false)
+        else
+            local lbl = objectiveTimeText(obj.t)
+            local cx, cy = clamp(px, mx + 24, mx + w - 24), clamp(py, my + 12, my + h - 12)
+            rrect(cx - 22, cy - 9, 44, 16, 5, 0.035, 0.04, 0.06, 0.90)
+            rrectLine(cx - 22, cy - 9, 44, 16, 5, 1, accent[1], accent[2], accent[3], 0.85)
+            textC(lbl, cx, cy, 9, accent[1] * 0.6 + 0.4, accent[2] * 0.6 + 0.4,
+                  accent[3] * 0.6 + 0.4, 1, false)
+        end
+    end
     -- 信号
     for i = 1, #pings do
         local p = pings[i]
@@ -3797,6 +4054,12 @@ function drawMinimap(vw, vh)
             local pulse = 7 + math.sin(elapsed * 10) * 3.5
             DrawCircle(px, py, pulse, 2.0, col[1], col[2], col[3], math.min(1, 2 - age / 4))
             DrawCircle(px, py, pulse * 0.5, 1.5, 1.0, 0.85, 0.3, 0.95, false)
+            if age < 3 then
+                local cx, cy = clamp(px, mx + 10, mx + w - 10), clamp(py - 18, my + 10, my + h - 10)
+                rrect(cx - 8, cy - 8, 16, 15, 4, 0.04, 0.05, 0.08, 0.90)
+                rrectLine(cx - 8, cy - 8, 16, 15, 4, 1, col[1], col[2], col[3], 0.9)
+                textC("!", cx, cy - 0.5, 11, 1.0, 0.9, 0.45, 1, false)
+            end
         end
     end
     -- 相机视野框
@@ -3855,7 +4118,7 @@ function drawKillFeed(vw)
                 DrawSpriteCircle(kp, tx, y + 4, 18, 18, 1, 1, 1, a)
                 tx = tx + 22
             end
-            local verb = f.notice and "摧毁了" or "击杀了"
+            local verb = f.verb or (f.notice and "摧毁了" or "击杀了")
             local text = string.format("%s  %s  %s", f.killer or "?", verb, f.victim or "?")
             local r, g, b = col[1] * 0.55 + 0.45, col[2] * 0.55 + 0.45, col[3] * 0.55 + 0.45
             textC(text, rx + w * 0.5 + (kp and 8 or 0) - (vp2 and 8 or 0), y + 13.5, 11, r, g, b, a)
@@ -3967,7 +4230,23 @@ function drawScoreboard()
                   nx, y + 82, 10, 0.66, 0.68, 0.66, 1, false)
         end
     end
-    textC("松开 Tab 关闭", vw * 0.5, py + ph - 16, 11, 0.66, 0.68, 0.64, 1, false)
+    do
+        local parts = {}
+        for _, obj in ipairs(objectiveStatus()) do
+            local kills = objectiveKills[obj.key] or {}
+            local st = obj.alive and "已刷新" or ("下次 " .. objectiveTimeText(obj.t))
+            parts[#parts + 1] = string.format("%s  蓝%d : %d红  %s",
+                (obj.key == "dragon") and "巨龙" or "男爵",
+                kills[BLUE] or 0, kills[RED] or 0, st)
+        end
+        if #parts > 0 then
+            DrawLine(px + 20, py + ph - 46, px + pw - 20, py + ph - 46, 1,
+                     C_GOLD[1], C_GOLD[2], C_GOLD[3], 0.25)
+            textC(table.concat(parts, "        "), vw * 0.5, py + ph - 30, 11,
+                  0.88, 0.84, 0.70, 1, false)
+        end
+    end
+    textC("松开 Tab 关闭", vw * 0.5, py + ph - 13, 10, 0.66, 0.68, 0.64, 1, false)
 end
 
 function drawShop()
@@ -3982,7 +4261,8 @@ function drawShop()
     uiPanel(L.x, L.y, L.w, L.h, { radius = 14, accent = C_GOLD, alpha = 0.98,
         body = { 0.035, 0.05, 0.075, 0.97 } })
     textL("装备商店", L.x + 24, L.y + 27, 20, C_GOLD_HI[1], C_GOLD_HI[2], C_GOLD_HI[3], 1)
-    textL("左键购买 · 右键出售已购装备 · P / Esc 关闭", L.x + 132, L.y + 29, 11, 0.68, 0.70, 0.68, 1, false)
+    textL("左键购买 / 详情按钮购买 · 右键出售已购装备 · P / Esc 关闭",
+          L.x + 132, L.y + 29, 11, 0.68, 0.70, 0.68, 1, false)
     local gx = L.x + L.w - 150
     DrawCircle(gx, L.y + 26, 9, 1.5, 0.96, 0.78, 0.30, 1, true)
     textC("G", gx, L.y + 26.5, 10, 0.25, 0.16, 0.04, 1, false)
@@ -4007,7 +4287,6 @@ function drawShop()
     end
     -- 商品网格
     local ids = shopItemsForFilter()
-    local hoverItem = nil
     for i, iid in ipairs(ids) do
         local it = ITEMS[iid]
         if it ~= nil then
@@ -4036,21 +4315,35 @@ function drawShop()
                 rrect(x + L.cell - 21, y + 4, 17, 14, 4, 0.15, 0.45, 0.25, 0.92)
                 textC("已", x + L.cell - 12.5, y + 11, 9, 0.85, 1.0, 0.85, 1, false)
             end
-            if hov then hoverItem = it end
+            if shopFilter == "rec" and not owned then
+                rrect(x + 4, y + 4, 30, 14, 4, 0.16, 0.36, 0.56, 0.92)
+                textC("推荐", x + 19, y + 11, 8, 0.88, 0.96, 1.0, 1, false)
+            end
         end
     end
     -- 右侧详情
     local d = L.detail
     uiPanel(d.x, d.y, d.w, d.h, { radius = 10, accent = C_GOLD, alpha = 0.88, corners = false })
-    local showIt = hoverItem
-    if showIt == nil then showIt = (#ids > 0) and ITEMS[ids[1]] or nil end
+    local showIt = (shopHoverId ~= nil and ITEMS[shopHoverId]) or
+        ((#ids > 0) and ITEMS[ids[1]] or nil)
     if showIt ~= nil then
         local ix = d.x + 16
         if showIt.icon and showIt.icon ~= "" then
             uiSprite(showIt.icon, ix, d.y + 16, 64, 64, { radius = 8, border = 2, borderColor = C_GOLD })
         end
-        textL(showIt.name or "", ix + 76, d.y + 30, 18, 1.0, 0.90, 0.62, 1)
+        textL(showIt.name or "", ix + 76, d.y + 30, 17, 1.0, 0.90, 0.62, 1)
         textC(tostring(showIt.price or 0) .. " 金币", ix + 96, d.y + 56, 13, 1.0, 0.84, 0.40, 1)
+        -- 购买按钮（购买当前悬停/详情展示的物品）
+        local bb = L.buyBtn
+        local hovB = m ~= nil and pointInRect(m.x, m.y, bb)
+        local affordB = (h.gold or 0) >= (showIt.price or 0) and #h.items < 6
+        rrect(bb.x, bb.y, bb.w, bb.h, 7, hovB and 0.30 or 0.18, hovB and 0.24 or 0.14,
+              hovB and 0.10 or 0.06, 0.96)
+        rrectLine(bb.x, bb.y, bb.w, bb.h, 7, 1.4,
+                  affordB and C_GOLD_HI[1] or 0.5, affordB and C_GOLD_HI[2] or 0.48,
+                  affordB and C_GOLD_HI[3] or 0.42, 0.92)
+        textC("购买", bb.x + bb.w * 0.5, bb.y + bb.h * 0.5 + 0.5, 12,
+              affordB and 1.0 or 0.72, affordB and 0.92 or 0.68, affordB and 0.62 or 0.62, 1, false)
         DrawLine(d.x + 14, d.y + 90, d.x + d.w - 14, d.y + 90, 1, C_GOLD[1], C_GOLD[2], C_GOLD[3], 0.28)
         local yy = d.y + 106
         local stats = itemStatsLines(showIt)
@@ -4078,7 +4371,7 @@ function drawShop()
                       it and 0.85 or 0.45)
         end
         local canBuy = (h.gold or 0) >= (showIt.price or 0) and #h.items < 6
-        local hint = (#h.items >= 6) and "装备栏已满" or (canBuy and "左键点击图标购买" or "金币不足")
+        local hint = (#h.items >= 6) and "装备栏已满" or (canBuy and "左键点击或按购买按钮" or "金币不足")
         textC(hint, d.x + d.w * 0.5, L.owned[1].y - 42, 11,
               canBuy and 0.68 or 1.0, canBuy and 0.92 or 0.42, canBuy and 0.70 or 0.34, 1)
     end
@@ -4100,7 +4393,7 @@ function drawSelect()
     textC(string.format("锁定倒计时  %d", remain), vw * 0.5, 40, 16,
           remain <= 3 and 1.0 or C_GOLD_HI[1], remain <= 3 and 0.42 or C_GOLD_HI[2],
           remain <= 3 and 0.34 or C_GOLD_HI[3], 1)
-    textC("鼠标悬停选择 · 方向键切换 · Enter / Q 确认", vw * 0.5, 68, 12, 0.74, 0.78, 0.82, 1, false)
+    textC("鼠标悬停选择 · 方向键切换 · Enter / Q 确认 · R 随机", vw * 0.5, 68, 12, 0.74, 0.78, 0.82, 1, false)
     for i = 1, L.n do
         local name = SELECT[i]
         local d = CHAMP_DATA[name]
@@ -4130,6 +4423,33 @@ function drawSelect()
         local cn = (ROSTER[name] and ROSTER[name].chinese) or name
         textC(cn, x + cell * 0.5, y + cell + 11, 12, sel and 1 or 0.86,
               sel and 0.92 or 0.88, sel and 0.72 or 0.82, 1)
+    end
+    -- AI 对手预览卡（红方）与随机英雄按钮
+    do
+        local er = L.enemy
+        local ename = AI_CHAMP
+        local es = ROSTER[ename] or {}
+        local ed = CHAMP_DATA[ename] or {}
+        rrect(er.x, er.y, er.w, er.h, 10, 0.035, 0.05, 0.075, 0.94)
+        rrectLine(er.x, er.y, er.w, er.h, 10, 1.5, C_RED[1], C_RED[2], C_RED[3], 0.72)
+        rrect(er.x, er.y + 10, 4, er.h - 20, 2, C_RED[1], C_RED[2], C_RED[3], 0.95)
+        local p = es.portrait or ed.portrait
+        if p and p ~= "" then
+            uiSprite(p, er.x + 16, er.y + 11, 66, 66,
+                     { circle = true, border = 2.5, borderColor = C_RED })
+        end
+        textL("红方 AI 对手", er.x + 94, er.y + 20, 11,
+              C_RED[1] * 0.82 + 0.18, C_RED[2] * 0.82 + 0.18, C_RED[3] * 0.82 + 0.18, 1)
+        textL(string.format("%s  %s", es.chinese or ename, es.role or ""),
+              er.x + 94, er.y + 42, 18, 0.98, 0.94, 0.86, 1)
+        textL("对线提示：保持距离躲开关键技能，残血按 B 回城补给。",
+              er.x + 94, er.y + 66, 10, 0.72, 0.74, 0.76, 1, false)
+        local rb = L.rand
+        local hovR = m ~= nil and pointInRect(m.x, m.y, rb)
+        rrect(rb.x, rb.y, rb.w, rb.h, 7, hovR and 0.20 or 0.10, hovR and 0.16 or 0.08,
+              hovR and 0.08 or 0.05, 0.96)
+        rrectLine(rb.x, rb.y, rb.w, rb.h, 7, 1.2, C_GOLD[1], C_GOLD[2], C_GOLD[3], 0.72)
+        textC("随机英雄 (R)", rb.x + rb.w * 0.5, rb.y + rb.h * 0.5 + 0.5, 11, 0.96, 0.90, 0.74, 1)
     end
     local name = SELECT[selectIndex]
     local s = ROSTER[name] or {}
@@ -4166,6 +4486,8 @@ function drawSelect()
     local ay = sy + 76
     local ab = s.abilities or {}
     local iconSz = 36
+    local selTip = nil
+    local keyNames = { "Q", "W", "E", "R" }
     for i = 1, 4 do
         local a = ab[i]
         local x = pv.x + 24 + (i - 1) * (iconSz + 8)
@@ -4173,13 +4495,37 @@ function drawSelect()
         if a and a.icon and a.icon ~= "" then
             uiSprite(a.icon, x, ay, iconSz, iconSz, { radius = 7 })
         end
-        rrectLine(x, ay, iconSz, iconSz, 7, 1.5, C_GOLD[1], C_GOLD[2], C_GOLD[3], 0.75)
+        local hovA = m ~= nil and pointInRect(m.x, m.y, { x = x, y = ay, w = iconSz, h = iconSz })
+        if hovA and a ~= nil then
+            local lines = {}
+            local costTxt = ((a.cost or 0) > 0) and ("消耗 " .. tostring(a.cost) .. " 法力") or "无消耗"
+            lines[#lines + 1] = string.format("冷却 %.0f 秒   %s", tonumber(a.cd or 0) or 0, costTxt)
+            if a.desc and a.desc ~= "" then
+                for _, l in ipairs(wrapText(a.desc, 26)) do lines[#lines + 1] = l end
+            end
+            selTip = { x = m.x + 18, y = m.y + 16, title = keyNames[i] .. " · " .. (a.name or ""),
+                       lines = lines, accent = C_GOLD_HI, width = 300 }
+        end
+        rrectLine(x, ay, iconSz, iconSz, 7, hovA and 2.2 or 1.5,
+                  hovA and C_GOLD_HI[1] or C_GOLD[1], hovA and C_GOLD_HI[2] or C_GOLD[2],
+                  hovA and C_GOLD_HI[3] or C_GOLD[3], hovA and 1 or 0.75)
     end
+    local passiveHover = false
     if d.passive and d.passive.icon and d.passive.icon ~= "" then
         local x = pv.x + 24 + 4 * (iconSz + 8) + 4
+        passiveHover = m ~= nil and pointInRect(m.x, m.y, { x = x, y = ay, w = iconSz, h = iconSz })
         rrect(x - 1, ay - 1, iconSz + 2, iconSz + 2, 8, 0.03, 0.04, 0.06, 0.95)
         uiSprite(d.passive.icon, x, ay, iconSz, iconSz, { radius = 7 })
-        rrectLine(x, ay, iconSz, iconSz, 7, 1.5, 0.85, 0.72, 0.42, 0.85)
+        rrectLine(x, ay, iconSz, iconSz, 7, passiveHover and 2.2 or 1.5,
+                  0.85, 0.72, 0.42, passiveHover and 1 or 0.85)
+        if passiveHover then
+            local lines = {}
+            if d.passive.desc and d.passive.desc ~= "" then
+                for _, l in ipairs(wrapText(d.passive.desc, 26)) do lines[#lines + 1] = l end
+            end
+            selTip = { x = m.x + 18, y = m.y + 16, title = "被动 · " .. (d.passive.name or ""),
+                       lines = lines, accent = C_GOLD, width = 300 }
+        end
     end
     local passiveName = (d.passive and d.passive.name) or ""
     local kit = {}
@@ -4200,6 +4546,9 @@ function drawSelect()
              { 1, 0.92, 0.68, 0.22 }, { 1, 0.92, 0.68, 0 }, false)
     rrectLine(cb.x, cb.y, cb.w, cb.h, 10, 2, C_GOLD_HI[1], C_GOLD_HI[2], C_GOLD_HI[3], 0.95)
     textC("锁定英雄  (Enter / Q)", cb.x + cb.w * 0.5, cb.y + cb.h * 0.5 + 0.5, 15, 1.0, 0.94, 0.74, 1)
+    if selTip ~= nil then
+        drawTooltip(selTip.x, selTip.y, selTip.title, selTip.lines, selTip.accent, selTip.width)
+    end
 end
 
 function drawLoading()
@@ -4350,6 +4699,13 @@ local function drawSkillOverlay()
     if h.attackMove and h.moveTarget ~= nil then
         groundRing(h.moveTarget.x, h.moveTarget.z, 1.0, 0.95, 0.55, 0.2, 0.30, true)
         groundRing(h.moveTarget.x, h.moveTarget.z, 1.0, 1.0, 0.85, 0.4, 0.95, false)
+    end
+    if (h.channel or 0) > 0 then
+        local prog = clamp(1 - h.channel / 1.4, 0, 1)
+        local pulse = 0.45 + 0.30 * math.sin(elapsed * 9)
+        groundRing(h.x, h.z, 1.5, 0.36, 0.62, 1.0, 0.26, true)
+        groundRing(h.x, h.z, 1.5, 0.55, 0.80, 1.0, 0.82, false)
+        groundRing(h.x, h.z, 1.5 * math.max(0.05, prog), 0.78, 0.92, 1.0, pulse + 0.45, false)
     end
 
     local m = InputMousePos()
