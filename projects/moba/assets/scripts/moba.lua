@@ -26,7 +26,7 @@ local MAP = {
 local BRUSHES = {
     { x = -7, z = -38, r = 3.6 }, { x = 7, z = -22, r = 3.6 },
     { x = -7, z = -4, r = 3.6 }, { x = 7, z = 12, r = 3.6 },
-    { x = -7, z = 26, r = 3.6 }, { x = 7, z = 40, r = 3.6 },
+    { x = -6, z = 26, r = 3.6 }, { x = 7, z = 40, r = 3.6 },
 }
 
 -- 地面高度采样：地图(sr_map.glb)的可行走表面在 y≈-1.3~-1.7，而单位原先
@@ -55,7 +55,8 @@ end
 
 
 -- 相机视角（俯角 pitch，Riot Rift 约 55°；位置由脚本每帧驱动 Main Camera 实体，保持鼠标可见）
-local CAM = { yaw = math.pi * 0.75, pitch = 0.98, dist = 17, minDist = 11, maxDist = 28 }
+-- yaw=45° 时地图方块与屏幕轴对齐、蓝方基地在左下/红方基地在右上，与小地图一致。
+local CAM = { yaw = math.pi * 0.25, pitch = 0.98, dist = 17, minDist = 11, maxDist = 28 }
 local VW, VH = 1280, 720
 local FACE_OFF = 0
 
@@ -543,7 +544,7 @@ end
 -- 野区营地（中立单位，team=0）。
 local JUNGLE = {
     { key = "red", name = "红BUFF", prefab = "unit_sru_red", x = -14, z = -22, hp = 2300, ad = 80, range = 2.0, radius = 0.8, h = 1.6, gold = 100, xp = 110, buff = "red", respawn = 120 },
-    { key = "bluecamp", name = "蓝BUFF", prefab = "unit_sru_gromp", x = -20, z = -34, hp = 1800, ad = 60, range = 2.2, radius = 0.9, h = 1.8, gold = 80, xp = 90, buff = "blue", respawn = 120 },
+    { key = "bluecamp", name = "蓝BUFF", prefab = "unit_sru_gromp", x = -21, z = -35, hp = 1800, ad = 60, range = 2.2, radius = 0.9, h = 1.8, gold = 80, xp = 90, buff = "blue", respawn = 120 },
     { key = "wolf", name = "魔沼蛙", prefab = "unit_sru_murkwolf", x = -11, z = -30, hp = 1300, ad = 45, range = 2.0, radius = 0.6, h = 1.2, gold = 60, xp = 70, buff = "", respawn = 120 },
     { key = "crab", name = "迅捷蟹", prefab = "unit_sru_crab", x = -9, z = 0, hp = 1200, ad = 40, range = 2.0, radius = 0.6, h = 1.0, gold = 55, xp = 60, buff = "", respawn = 120 },
     { key = "dragon", name = "巨龙", prefab = "unit_sru_dragon", x = 13, z = -2, hp = 3800, ad = 110, range = 6.0, radius = 1.6, h = 3.0, gold = 150, xp = 200, buff = "dragon", respawn = 300 },
